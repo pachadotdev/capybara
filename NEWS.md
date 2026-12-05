@@ -1,3 +1,8 @@
+# capybara 2.5.0
+
+* Adds wild bootstrap for Poisson models based on Kline and Santos (2011)
+* Reorganized codebase to keep the code modular and easy to maintain
+
 # capybara 2.4.1
 
 * Adds the IMF country codes to Ross (2004) data (useful to replicate the article).

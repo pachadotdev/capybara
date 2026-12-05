@@ -89,6 +89,7 @@ Fits with collinear regressors are not supported because the existing
 d <- rose2004[rose2004$year == 1999, ]
 d <- d[d$ltrade > quantile(d$ltrade, 0.75), ]
 fepoisson_wild_bootstrap(ltrade ~ ldist | ctry1, d,
-  cluster = d$ctry1, B = 99, seed = 1)
+  cluster = d$ctry1, B = 99, seed = 1
+)
 }
 

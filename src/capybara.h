@@ -126,8 +126,9 @@ inline double get_memory_usage_mb() {
 
 #include "modules/09_negbin.h"
 #include "modules/10_fepoisson_asymmetric.h"
+#include "modules/11_fepoisson_wild_bootstrap.h"
 
-#include "modules/11_formula_parser.h"
+#include "modules/12_formula_parser.h"
 
 using LMResult = capybara::InferenceLM;
 using GLMResult = capybara::InferenceGLM;
@@ -1512,59 +1513,25 @@ compute_sandwich_vcov_(const doubles_matrix<> &MX_r, const doubles &resid_r,
   return as_doubles_matrix(mat(p, p, fill::value(datum::nan)));
 }
 
-[[cpp4r::register]] doubles_matrix<>
-wild_score_draws_(SEXP mx_r, SEXP resid_r, SEXP weights_r, SEXP hessian_r,
-                  SEXP groups_r, const int &B,
-                  const std::string &weights_type) {
+[[cpp4r::register]] list wild_score_draws_(SEXP mx_r, SEXP resid_r,
+                                           SEXP weights_r, SEXP hessian_r,
+                                           SEXP groups_r, const int &B,
+                                           const std::string &weights_type,
+                                           SEXP beta_r, const double &level) {
   SEXP dims = Rf_getAttrib(mx_r, R_DimSymbol);
   const uword n = INTEGER(dims)[0];
   const uword p = INTEGER(dims)[1];
-  const double *mx = REAL(mx_r);
-  const double *resid = REAL(resid_r);
-  const double *weights = REAL(weights_r);
   const int *groups = INTEGER(groups_r);
   const int G = *std::max_element(groups, groups + n);
-
-  mat scores(G, p, fill::zeros);
-  for (uword i = 0; i < n; ++i) {
-    const double r = resid[i] * weights[i];
-    if (!std::isfinite(r) || groups[i] < 1 || groups[i] > G) {
-      cpp4r::stop("Non-finite or invalid bootstrap scores");
-    }
-    for (uword j = 0; j < p; ++j) {
-      const double x = mx[i + n * j];
-      if (!std::isfinite(x))
-        cpp4r::stop("Non-finite bootstrap design matrix");
-      scores(groups[i] - 1, j) += x * r;
-    }
-  }
-  const mat H(REAL(hessian_r), p, p, true);
-  mat influence;
-  if (!H.is_finite() ||
-      !solve(influence, H, scores.t(), solve_opts::no_approx) ||
-      !influence.is_finite()) {
-    cpp4r::stop("Cannot solve the bootstrap Hessian system");
-  }
-
-  mat draws(B, p);
-  vec wild(G);
-  const double s5 = std::sqrt(5.0);
-  for (int b = 0; b < B; ++b) {
-    GetRNGstate();
-    for (int g = 0; g < G; ++g) {
-      if (weights_type == "rademacher") {
-        wild(g) = R_unif_index(2.0) == 0 ? -1.0 : 1.0;
-      } else if (weights_type == "mammen") {
-        wild(g) = unif_rand() < (s5 + 1.0) / (2.0 * s5) ? -(s5 - 1.0) / 2.0
-                                                        : (s5 + 1.0) / 2.0;
-      } else {
-        wild(g) = norm_rand();
-      }
-    }
-    PutRNGstate();
-    draws.row(b) = (influence * wild).t();
-    if (b % 128 == 0)
-      R_CheckUserInterrupt();
-  }
-  return as_doubles_matrix(draws);
+  const mat mx(REAL(mx_r), n, p, false, true);
+  const vec resid(REAL(resid_r), n, false, true);
+  const vec weights(REAL(weights_r), Rf_xlength(weights_r), false, true);
+  const mat hessian(REAL(hessian_r), p, p, false, true);
+  const vec beta(REAL(beta_r), p, false, true);
+  auto result = capybara::wild_score_bootstrap(
+      mx, resid, weights, hessian, groups, G, beta, B, level, weights_type);
+  return writable::list({"draws"_nm = as_doubles_matrix(result.draws),
+                         "vcov"_nm = as_doubles_matrix(result.vcov),
+                         "p_value"_nm = as_doubles(result.p_value),
+                         "ci"_nm = as_doubles_matrix(result.ci)});
 }

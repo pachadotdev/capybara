@@ -32,6 +32,6 @@ compute_sandwich_vcov_ <- function(MX_r, resid_r, H_r, vcov_type, cluster1_r, cl
 	.Call(`_capybara_compute_sandwich_vcov_`, MX_r, resid_r, H_r, vcov_type, cluster1_r, cluster2_r)
 }
 
-wild_score_draws_ <- function(mx_r, resid_r, weights_r, hessian_r, groups_r, B, weights_type) {
-	.Call(`_capybara_wild_score_draws_`, mx_r, resid_r, weights_r, hessian_r, groups_r, B, weights_type)
+wild_score_draws_ <- function(mx_r, resid_r, weights_r, hessian_r, groups_r, B, weights_type, beta_r, level) {
+	.Call(`_capybara_wild_score_draws_`, mx_r, resid_r, weights_r, hessian_r, groups_r, B, weights_type, beta_r, level)
 }

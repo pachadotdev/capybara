@@ -406,10 +406,14 @@ print.fepoisson_wild_bootstrap <- function(
   summary_formula_(fit)
   summary_family_(fit)
 
-  cat("\nWild score bootstrap:", nrow(x$draws), "draws,",
-      x$n_clusters, "clusters\n")
+  cat(
+    "\nWild score bootstrap:", nrow(x$draws), "draws,",
+    x$n_clusters, "clusters\n"
+  )
   cat("\nEstimates (", format(100 * x$level, trim = TRUE),
-      "% basic bootstrap confidence intervals):\n\n", sep = "")
+    "% basic bootstrap confidence intervals):\n\n",
+    sep = ""
+  )
   coefmat <- as.data.frame(cbind(
     Estimate = x$coefficients, `Bootstrap SE` = x$se,
     lower = x$ci[, 1L], upper = x$ci[, 2L], `Bootstrap p` = x$p_value
@@ -428,11 +432,13 @@ print.fepoisson_wild_bootstrap <- function(
   summary_r_squared_(fit, digits)
   summary_fixed_effects_(fit)
   nobs <- fit[["nobs"]]
-  cat("\nNumber of observations:",
-      paste0("Full ", nobs[["nobs_full"]], ";"),
-      paste0("Missing ", nobs[["nobs_na"]], ";"),
-      paste0("Separated ", nobs[["nobs_separated"]], ";"),
-      paste0("Used ", nobs[["nobs"]]), "\n")
+  cat(
+    "\nNumber of observations:",
+    paste0("Full ", nobs[["nobs_full"]], ";"),
+    paste0("Missing ", nobs[["nobs_na"]], ";"),
+    paste0("Separated ", nobs[["nobs_separated"]], ";"),
+    paste0("Used ", nobs[["nobs"]]), "\n"
+  )
   summary_fisher_(fit, digits)
   invisible(x)
 }

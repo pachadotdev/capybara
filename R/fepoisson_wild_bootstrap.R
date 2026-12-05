@@ -43,7 +43,8 @@
 #' d <- rose2004[rose2004$year == 1999, ]
 #' d <- d[d$ltrade > quantile(d$ltrade, 0.75), ]
 #' fepoisson_wild_bootstrap(ltrade ~ ldist | ctry1, d,
-#'   cluster = d$ctry1, B = 99, seed = 1)
+#'   cluster = d$ctry1, B = 99, seed = 1
+#' )
 #'
 #' @export
 fepoisson_wild_bootstrap <- function(
@@ -56,11 +57,11 @@ fepoisson_wild_bootstrap <- function(
   check_control_(control)
   weights_type <- match.arg(weights_type)
   if (!is.numeric(B) || length(B) != 1L || !is.finite(B) ||
-      B < 2 || B != floor(B) || B > .Machine$integer.max) {
+    B < 2 || B != floor(B) || B > .Machine$integer.max) {
     stop("'B' must be an integer of at least 2.", call. = FALSE)
   }
   if (!is.numeric(level) || length(level) != 1L || !is.finite(level) ||
-      level <= 0 || level >= 1) {
+    level <= 0 || level >= 1) {
     stop("'level' must be a number between 0 and 1.", call. = FALSE)
   }
   if (!is.null(cluster) && (length(cluster) != nrow(data) || !is.null(dim(cluster)))) {
@@ -70,13 +71,18 @@ fepoisson_wild_bootstrap <- function(
   control[["keep_tx"]] <- TRUE
   control[["return_hessian"]] <- TRUE
   fit <- tryCatch(
-    fepoisson(formula, data, weights = weights, beta_start = beta_start,
-              eta_start = eta_start, offset = offset, control = control),
+    fepoisson(formula, data,
+      weights = weights, beta_start = beta_start,
+      eta_start = eta_start, offset = offset, control = control
+    ),
     error = function(e) {
-      if (identical(conditionMessage(e),
-                    "length of 'dimnames' [2] not equal to array extent")) {
+      if (identical(
+        conditionMessage(e),
+        "length of 'dimnames' [2] not equal to array extent"
+      )) {
         stop("Cannot retain the design matrix; remove collinear regressors before bootstrapping.",
-             call. = FALSE)
+          call. = FALSE
+        )
       }
       stop(e)
     }
@@ -87,8 +93,8 @@ fepoisson_wild_bootstrap <- function(
   beta <- stats::setNames(fit[["coef_table"]][, 1L], rownames(fit[["coef_table"]]))
   keep <- fit[["model_indices"]]
   if (!is.matrix(fit[["tx"]]) || !is.matrix(fit[["hessian"]]) ||
-      is.null(keep) || length(keep) == 0L || length(keep) != nrow(fit[["tx"]]) ||
-      length(fit[["working_residuals"]]) != length(keep)) {
+    is.null(keep) || length(keep) == 0L || length(keep) != nrow(fit[["tx"]]) ||
+    length(fit[["working_residuals"]]) != length(keep)) {
     stop("The fit does not contain aligned scores for the bootstrap.", call. = FALSE)
   }
   if (is.null(cluster)) cluster <- seq_len(nrow(data))
@@ -102,7 +108,7 @@ fepoisson_wild_bootstrap <- function(
     stop("At least two clusters are required for bootstrap inference.", call. = FALSE)
   }
   wt <- if (is.null(weights)) {
-    rep(1, length(keep))
+    numeric(0)
   } else if (is.numeric(weights)) {
     weights[keep]
   } else if (is.character(weights)) {
@@ -112,30 +118,41 @@ fepoisson_wild_bootstrap <- function(
   }
   estimable <- is.finite(beta)
   if (!any(estimable) || ncol(fit[["tx"]]) != sum(estimable) ||
-      nrow(fit[["hessian"]]) != sum(estimable) ||
-      ncol(fit[["hessian"]]) != sum(estimable)) {
+    nrow(fit[["hessian"]]) != sum(estimable) ||
+    ncol(fit[["hessian"]]) != sum(estimable)) {
     stop("The fit does not contain aligned estimable coefficients and scores.", call. = FALSE)
   }
   if (!is.null(seed)) set.seed(seed)
-  delta <- wild_score_draws_(fit[["tx"]], fit[["working_residuals"]],
-                             as.double(wt), fit[["hessian"]], groups,
-                             as.integer(B), weights_type)
-  draws <- matrix(NA_real_, B, length(beta), dimnames = list(NULL, names(beta)))
-  draws[, estimable] <- sweep(delta, 2L, beta[estimable], "+")
+  boot <- wild_score_draws_(
+    fit[["tx"]], fit[["working_residuals"]],
+    as.double(wt), fit[["hessian"]], groups,
+    as.integer(B), weights_type, unname(beta[estimable]),
+    level
+  )
+  draws <- boot[["draws"]]
+  boot[["draws"]] <- NULL
+  colnames(draws) <- names(beta)[estimable]
   v <- matrix(NA_real_, length(beta), length(beta), dimnames = list(names(beta), names(beta)))
-  v[estimable, estimable] <- stats::cov(draws[, estimable, drop = FALSE])
+  v[estimable, estimable] <- boot[["vcov"]]
   se <- sqrt(diag(v))
   p_value <- rep(NA_real_, length(beta))
   names(p_value) <- names(beta)
-  p_value[estimable] <- (colSums(sweep(abs(delta), 2L, abs(beta[estimable]), ">=")) + 1) / (B + 1)
+  p_value[estimable] <- boot[["p_value"]]
   ci <- matrix(NA_real_, length(beta), 2L,
-               dimnames = list(names(beta), c("lower", "upper")))
-  q <- apply(delta, 2L, stats::quantile, probs = c((1 - level) / 2, (1 + level) / 2),
-             names = FALSE)
-  q <- matrix(q, nrow = 2L)
-  ci[estimable, ] <- cbind(beta[estimable] - q[2L, ], beta[estimable] - q[1L, ])
+    dimnames = list(names(beta), c("lower", "upper"))
+  )
+  ci[estimable, ] <- boot[["ci"]]
+  if (!all(estimable)) {
+    all_draws <- matrix(NA_real_, B, length(beta),
+      dimnames = list(NULL, names(beta))
+    )
+    all_draws[, estimable] <- draws
+    draws <- all_draws
+  }
 
-  structure(list(fit = fit, coefficients = beta, draws = draws, vcov = v,
-                 se = se, p_value = p_value, ci = ci, level = level,
-                 n_clusters = n_clusters), class = "fepoisson_wild_bootstrap")
+  structure(list(
+    fit = fit, coefficients = beta, draws = draws, vcov = v,
+    se = se, p_value = p_value, ci = ci, level = level,
+    n_clusters = n_clusters
+  ), class = "fepoisson_wild_bootstrap")
 }
