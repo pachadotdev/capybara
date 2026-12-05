@@ -2219,3 +2219,58 @@ compute_sandwich_vcov_(const doubles_matrix<> &MX_r, const doubles &resid_r,
   Rf_warning("Unknown vcov_type '%s', returning NA matrix", vcov_type.c_str());
   return as_doubles_matrix(mat(p, p, fill::value(datum::nan)));
 }
+
+[[cpp4r::register]] doubles_matrix<> wild_score_draws_(
+    SEXP mx_r, SEXP resid_r, SEXP weights_r, SEXP hessian_r, SEXP groups_r,
+    const int &B, const std::string &weights_type) {
+  SEXP dims = Rf_getAttrib(mx_r, R_DimSymbol);
+  const uword n = INTEGER(dims)[0];
+  const uword p = INTEGER(dims)[1];
+  const double *mx = REAL(mx_r);
+  const double *resid = REAL(resid_r);
+  const double *weights = REAL(weights_r);
+  const int *groups = INTEGER(groups_r);
+  const int G = *std::max_element(groups, groups + n);
+
+  mat scores(G, p, fill::zeros);
+  for (uword i = 0; i < n; ++i) {
+    const double r = resid[i] * weights[i];
+    if (!std::isfinite(r) || groups[i] < 1 || groups[i] > G) {
+      cpp4r::stop("Non-finite or invalid bootstrap scores");
+    }
+    for (uword j = 0; j < p; ++j) {
+      const double x = mx[i + n * j];
+      if (!std::isfinite(x)) cpp4r::stop("Non-finite bootstrap design matrix");
+      scores(groups[i] - 1, j) += x * r;
+    }
+  }
+  const mat H(REAL(hessian_r), p, p, true);
+  mat influence;
+  if (!H.is_finite() ||
+      !solve(influence, H, scores.t(), solve_opts::no_approx) ||
+      !influence.is_finite()) {
+    cpp4r::stop("Cannot solve the bootstrap Hessian system");
+  }
+
+  mat draws(B, p);
+  vec wild(G);
+  const double s5 = std::sqrt(5.0);
+  for (int b = 0; b < B; ++b) {
+    GetRNGstate();
+    for (int g = 0; g < G; ++g) {
+      if (weights_type == "rademacher") {
+        wild(g) = R_unif_index(2.0) == 0 ? -1.0 : 1.0;
+      } else if (weights_type == "mammen") {
+        wild(g) = unif_rand() < (s5 + 1.0) / (2.0 * s5)
+                      ? -(s5 - 1.0) / 2.0
+                      : (s5 + 1.0) / 2.0;
+      } else {
+        wild(g) = norm_rand();
+      }
+    }
+    PutRNGstate();
+    draws.row(b) = (influence * wild).t();
+    if (b % 128 == 0) R_CheckUserInterrupt();
+  }
+  return as_doubles_matrix(draws);
+}
