@@ -12,6 +12,9 @@ local({
   B <- 39L
 
   for (type in c("rademacher", "mammen", "normal")) {
+    # fepoisson(
+    #   y ~ x + z | fe, d, weights = "wt", offset = ~off
+    # )
     result <- fepoisson_wild_bootstrap(
       y ~ x + z | fe, d, cluster = d$cluster, weights = "wt", offset = ~off,
       B = B, level = 0.8, weights_type = type, seed = 123
@@ -50,6 +53,23 @@ local({
                  tolerance = 1e-10)
   }
 
+  output <- capture.output(visible <- withVisible(print(result, digits = 3)))
+  expect_false(visible$visible)
+  expect_equal(visible$value, result)
+  expect_equal(capture.output(print(summary(result), digits = 3)), output)
+  expect_true(any(grepl("Formula: y ~ x + z | fe", output, fixed = TRUE)))
+  expect_true(any(grepl("Family: Poisson", output, fixed = TRUE)))
+  expect_true(any(grepl("39 draws, 10 clusters", output, fixed = TRUE)))
+  expect_true(any(grepl("80% basic bootstrap confidence intervals", output, fixed = TRUE)))
+  expect_true(any(grepl("Bootstrap SE", output, fixed = TRUE)))
+  expect_true(any(grepl("Bootstrap p", output, fixed = TRUE)))
+  expect_true(any(grepl("Full 100; Missing 1; Separated 0; Used 99", output, fixed = TRUE)))
+  row <- output[grepl("^\\| x +\\|", output)]
+  cells <- trimws(strsplit(row, "|", fixed = TRUE)[[1]])
+  expect_equal(cells[3:6], unname(formatC(c(result$coefficients["x"], result$se["x"],
+                                              result$ci["x", ]), format = "f", digits = 3)))
+  expect_true(startsWith(cells[7], formatC(result$p_value["x"], format = "f", digits = 3)))
+
   # Separation drops rows in addition to those excluded for missing data.
   d$y[d$fe == 1] <- 0
   result <- fepoisson_wild_bootstrap(y ~ x | fe, d, weights = ~wt,
@@ -64,11 +84,16 @@ local({
   expect_equal(unname(result$draws),
                unname(sweep(delta, 2, result$coefficients, "+")), tolerance = 1e-10)
   expect_equal(names(result$coefficients), "x")
+  output <- capture.output(print(result))
+  expect_true(any(grepl("Full 100; Missing 1; Separated 9; Used 90", output, fixed = TRUE)))
 
   # Include an intercept without fixed effects.
   plain <- fepoisson_wild_bootstrap(y ~ x, d, B = 7, seed = 2)
   expect_equal(names(plain$coefficients), c("(Intercept)", "x"))
   expect_equal(dim(plain$draws), c(7L, 2L))
+  output <- capture.output(print(plain, digits = 2))
+  expect_false(any(grepl("Fixed effects:", output, fixed = TRUE)))
+  expect_true(any(grepl("(Intercept)", output, fixed = TRUE)))
 
   expect_error(fepoisson_wild_bootstrap(y ~ x, d, B = 1), "at least 2")
   expect_error(fepoisson_wild_bootstrap(y ~ x, d, B = 2.5), "at least 2")

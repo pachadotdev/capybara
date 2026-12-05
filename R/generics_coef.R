@@ -41,3 +41,13 @@ coef.summary.felm <- function(object, ...) {
   # coef_table already has row/column names from the model fitting
   object[["coef_table"]]
 }
+
+#' @title Coefficients from a wild score bootstrap Poisson model
+#' @param object An object returned by \code{\link{fepoisson_wild_bootstrap}}.
+#' @param ... Additional arguments for S3 compatibility (unused).
+#' @return A named vector of full-sample coefficient estimates.
+#' @seealso \link{fepoisson_wild_bootstrap}
+#' @exportS3Method
+coef.fepoisson_wild_bootstrap <- function(object, ...) {
+  object$coefficients
+}

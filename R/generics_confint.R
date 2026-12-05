@@ -51,3 +51,31 @@ confint.capybara_model <- function(object, parm, level = 0.95, ...) {
 
   conf_int
 }
+
+#' @title Confidence intervals for a wild score bootstrap Poisson model
+#' @description Computes basic (centered percentile) bootstrap confidence
+#'  intervals from the stored coefficient draws.
+#' @param object An object returned by \code{\link{fepoisson_wild_bootstrap}}.
+#' @param parm Parameter names or indices to include. Defaults to all parameters.
+#' @param level Confidence level, strictly between zero and one; defaults to 0.95.
+#' @param ... Additional arguments for S3 compatibility (unused).
+#' @return A matrix of lower and upper confidence limits.
+#' @seealso \link{fepoisson_wild_bootstrap}
+#' @exportS3Method
+confint.fepoisson_wild_bootstrap <- function(object, parm, level = 0.95, ...) {
+  if (!is.numeric(level) || length(level) != 1L || !is.finite(level) ||
+      level <= 0 || level >= 1) {
+    stop("'level' must be a number between 0 and 1.", call. = FALSE)
+  }
+  beta <- object$coefficients
+  ci <- matrix(NA_real_, length(beta), 2L,
+               dimnames = list(names(beta), c("lower", "upper")))
+  estimable <- is.finite(beta)
+  q <- apply(object$draws[, estimable, drop = FALSE], 2L, stats::quantile,
+             probs = c((1 - level) / 2, (1 + level) / 2), names = FALSE)
+  q <- matrix(q, nrow = 2L)
+  ci[estimable, ] <- cbind(2 * beta[estimable] - q[2L, ],
+                           2 * beta[estimable] - q[1L, ])
+  if (!missing(parm)) ci <- ci[parm, , drop = FALSE]
+  ci
+}

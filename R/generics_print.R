@@ -389,3 +389,50 @@ print.capybara_separation <- function(x, ...) {
   }
   invisible(x)
 }
+
+#' @title Print a wild score bootstrap Poisson model
+#' @description Displays the full-sample model and bootstrap inference,
+#'  including basic confidence intervals.
+#' @param x An object returned by \code{\link{fepoisson_wild_bootstrap}}.
+#' @param digits Number of digits after the decimal point in the estimates table.
+#' @param ... Additional arguments for S3 compatibility (unused).
+#' @return The object \code{x}, invisibly.
+#' @seealso \link{fepoisson_wild_bootstrap}
+#' @exportS3Method
+print.fepoisson_wild_bootstrap <- function(
+  x, digits = max(3L, getOption("digits") - 3L), ...
+) {
+  fit <- x[["fit"]]
+  summary_formula_(fit)
+  summary_family_(fit)
+
+  cat("\nWild score bootstrap:", nrow(x$draws), "draws,",
+      x$n_clusters, "clusters\n")
+  cat("\nEstimates (", format(100 * x$level, trim = TRUE),
+      "% basic bootstrap confidence intervals):\n\n", sep = "")
+  coefmat <- as.data.frame(cbind(
+    Estimate = x$coefficients, `Bootstrap SE` = x$se,
+    lower = x$ci[, 1L], upper = x$ci[, 2L], `Bootstrap p` = x$p_value
+  ))
+  coefmat <- summary_estimates_signif_(coefmat, digits)
+  coefmat <- summary_estimates_cols_(coefmat, digits)
+  coef_width <- max(nchar(rownames(coefmat))) + 2L
+  max_widths <- pmax(nchar(names(coefmat)), vapply(coefmat, function(col) {
+    max(nchar(col))
+  }, integer(1)))
+  summary_estimates_header_(coef_width, max_widths, names(coefmat))
+  summary_estimates_dashes_(coef_width, max_widths)
+  summary_estimates_print_rows_(coefmat, coef_width, max_widths)
+  cat("\nSignificance codes: ** p < 0.01; * p < 0.05; + p < 0.10\n")
+
+  summary_r_squared_(fit, digits)
+  summary_fixed_effects_(fit)
+  nobs <- fit[["nobs"]]
+  cat("\nNumber of observations:",
+      paste0("Full ", nobs[["nobs_full"]], ";"),
+      paste0("Missing ", nobs[["nobs_na"]], ";"),
+      paste0("Separated ", nobs[["nobs_separated"]], ";"),
+      paste0("Used ", nobs[["nobs"]]), "\n")
+  summary_fisher_(fit, digits)
+  invisible(x)
+}
