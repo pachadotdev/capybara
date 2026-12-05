@@ -25,7 +25,8 @@
 #' head(augmented$ctry1_fe)
 #'
 #' augmented <- add_fe_to_df(
-#'   rose2004_subset, fit, col_names = c(ctry1 = "exporter_fe"), transform = exp
+#'   rose2004_subset, fit,
+#'   col_names = c(ctry1 = "exporter_fe"), transform = exp
 #' )
 #' @return A table of the same class and row order as \code{data}, with one
 #'   additional column per selected dimension. The input is not modified.

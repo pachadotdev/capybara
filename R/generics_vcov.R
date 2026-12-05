@@ -278,3 +278,13 @@ sandwich_vcov <- function(object, cluster1 = NULL, cluster2 = NULL,
 
   v
 }
+
+#' @title Covariance matrix from a wild score bootstrap Poisson model
+#' @param object An object returned by \code{\link{fepoisson_wild_bootstrap}}.
+#' @param ... Additional arguments for S3 compatibility (unused).
+#' @return The named covariance matrix of the bootstrap coefficient draws.
+#' @seealso \link{fepoisson_wild_bootstrap}
+#' @exportS3Method
+vcov.fepoisson_wild_bootstrap <- function(object, ...) {
+  object$vcov
+}
