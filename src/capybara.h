@@ -1512,9 +1512,10 @@ compute_sandwich_vcov_(const doubles_matrix<> &MX_r, const doubles &resid_r,
   return as_doubles_matrix(mat(p, p, fill::value(datum::nan)));
 }
 
-[[cpp4r::register]] doubles_matrix<> wild_score_draws_(
-    SEXP mx_r, SEXP resid_r, SEXP weights_r, SEXP hessian_r, SEXP groups_r,
-    const int &B, const std::string &weights_type) {
+[[cpp4r::register]] doubles_matrix<>
+wild_score_draws_(SEXP mx_r, SEXP resid_r, SEXP weights_r, SEXP hessian_r,
+                  SEXP groups_r, const int &B,
+                  const std::string &weights_type) {
   SEXP dims = Rf_getAttrib(mx_r, R_DimSymbol);
   const uword n = INTEGER(dims)[0];
   const uword p = INTEGER(dims)[1];
@@ -1532,7 +1533,8 @@ compute_sandwich_vcov_(const doubles_matrix<> &MX_r, const doubles &resid_r,
     }
     for (uword j = 0; j < p; ++j) {
       const double x = mx[i + n * j];
-      if (!std::isfinite(x)) cpp4r::stop("Non-finite bootstrap design matrix");
+      if (!std::isfinite(x))
+        cpp4r::stop("Non-finite bootstrap design matrix");
       scores(groups[i] - 1, j) += x * r;
     }
   }
@@ -1553,16 +1555,16 @@ compute_sandwich_vcov_(const doubles_matrix<> &MX_r, const doubles &resid_r,
       if (weights_type == "rademacher") {
         wild(g) = R_unif_index(2.0) == 0 ? -1.0 : 1.0;
       } else if (weights_type == "mammen") {
-        wild(g) = unif_rand() < (s5 + 1.0) / (2.0 * s5)
-                      ? -(s5 - 1.0) / 2.0
-                      : (s5 + 1.0) / 2.0;
+        wild(g) = unif_rand() < (s5 + 1.0) / (2.0 * s5) ? -(s5 - 1.0) / 2.0
+                                                        : (s5 + 1.0) / 2.0;
       } else {
         wild(g) = norm_rand();
       }
     }
     PutRNGstate();
     draws.row(b) = (influence * wild).t();
-    if (b % 128 == 0) R_CheckUserInterrupt();
+    if (b % 128 == 0)
+      R_CheckUserInterrupt();
   }
   return as_doubles_matrix(draws);
 }
