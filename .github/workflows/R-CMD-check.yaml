@@ -10,7 +10,7 @@ on:
       extra:
         description: Run the extra checks too
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
