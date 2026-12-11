@@ -1,0 +1,86 @@
+# Python prototype
+
+From the repository root, create a virtual environment and install the package:
+
+```sh
+cd python
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+```
+
+Run Python from the activated environment to use the package. Run `deactivate`
+when finished; later, reactivate it with `source .venv/bin/activate`.
+This avoids modifying an externally managed system Python.
+
+Building requires a C++20 compiler, CMake, BLAS and LAPACK development libraries. The
+Python package uses nanobind to call a copy of the numerical headers in
+`src/modules`; it does not require R. The copy in `python/modules` must be
+kept in sync with `src/modules`.
+
+```python
+import pandas
+import numpy
+import capybara
+
+rose2004 = pandas.read_csv("datasets/rose2004.csv")
+rose2004["trade"] = numpy.exp(rose2004["ltrade"])
+
+fit1 = capybara.felm("ltrade ~ ldist + border | ctry1 + ctry2", rose2004)
+fit2 = capybara.fepoisson("trade ~ ldist + border | ctry1 + ctry2", rose2004)
+
+print(fit1.coefficients)
+print(fit2.coefficients)
+
+print(fit1.summary())
+print(fit1.confint())
+
+print(fit2.predict(rose2004, type="response"))
+```
+
+`feglm` currently supports Gaussian and Poisson families. Formulas use Patsy
+syntax on the left of `|`, with fixed-effect column names separated by `+` on
+the right. Without fixed effects Patsy's intercept is retained; with fixed
+effects it is absorbed. Complete cases are used, including for weights and
+offsets. Weights and offsets can be column names or row-aligned arrays.
+Fitted values retain the original pandas index; separated observations have
+missing fitted values and are listed in `result.separated`.
+
+The third formula part specifies clusters, for example
+`"response ~ slopes | fixed effects | clusters"`. The `vcov` argument accepts `"iid"`, `"hetero"`,
+`"cluster"`, `"m-estimator"`, and `"dyadic"` (two entity columns).
+To match current R behavior, a cluster in the formula is still used with
+`vcov="iid"`; remove the cluster part for IID inference.
+Linear-model p-values use the residual degrees of freedom and a t distribution;
+confidence intervals use normal Wald critical values, as in R.
+Fixed effects are available in `result.fixed_effects`. For new data, unseen
+fixed-effect levels contribute zero, matching R. When an array offset was used
+to fit, pass an `offset` array explicitly to `predict(newdata, offset=...)`.
+
+This is not yet full R feature-parity: additional GLM families and many
+control options are not exposed, and models must include at least one structural
+regressor.
+
+## R and Python comparison
+
+Install the R version of capybara from this checkout, then, with the Python
+environment activated, run:
+
+```sh
+./compare-r-python.sh
+```
+
+The R and Python runners independently read `datasets/rose2004.csv` and prepare
+the same model cases. The script compares their outputs (including inference and
+predictions), and checks R results against base R models. It requires `Rscript`
+and the installed R package.
+
+To run either side separately from `python/`:
+
+```sh
+Rscript tests/parity.R datasets/rose2004.csv r-results.csv
+python tests/parity.py datasets/rose2004.csv python-results.csv
+```
+
+Pass `r-results.csv` as a third argument to the Python command to compare the
+results as well.

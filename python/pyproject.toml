@@ -1,0 +1,18 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.0"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "capybara-fe"
+version = "0.1.0"
+description = "Fixed-effects regression using capybara's C++ core"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.23", "pandas>=1.5", "patsy>=0.5", "scipy>=1.9"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.scikit-build]
+wheel.packages = ["src/capybara"]
+sdist.include = ["armadillo/**", "modules/*.h", "armadillo.hpp", "bridge.h", "bindings.cpp", "CMakeLists.txt"]
+sdist.exclude = ["**/__pycache__/**", "**/.pytest_cache/**", "**/*.pyc"]
