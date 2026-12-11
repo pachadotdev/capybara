@@ -36,3 +36,14 @@ summary.felm <- function(
   class(object) <- c("summary.felm", class(object))
   object
 }
+
+#' @title Summarize a wild score bootstrap Poisson model
+#' @description Returns the model object for display by its print method.
+#' @param object An object returned by \code{\link{fepoisson_wild_bootstrap}}.
+#' @param ... Additional arguments for S3 compatibility (unused).
+#' @return The unmodified bootstrap model object.
+#' @seealso \link{fepoisson_wild_bootstrap}
+#' @exportS3Method
+summary.fepoisson_wild_bootstrap <- function(object, ...) {
+  object
+}

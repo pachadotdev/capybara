@@ -62,6 +62,13 @@ extern "C" SEXP _capybara_compute_sandwich_vcov_(SEXP MX_r, SEXP resid_r, SEXP H
     return cpp4r::as_sexp(compute_sandwich_vcov_(cpp4r::as_cpp<cpp4r::decay_t<const doubles_matrix<> &>>(MX_r), cpp4r::as_cpp<cpp4r::decay_t<const doubles &>>(resid_r), cpp4r::as_cpp<cpp4r::decay_t<const doubles_matrix<> &>>(H_r), cpp4r::as_cpp<cpp4r::decay_t<const std::string &>>(vcov_type), cpp4r::as_cpp<cpp4r::decay_t<SEXP>>(cluster1_r), cpp4r::as_cpp<cpp4r::decay_t<SEXP>>(cluster2_r)));
   END_CPP4R
 }
+// capybara.h
+list wild_score_draws_(SEXP mx_r, SEXP resid_r, SEXP weights_r, SEXP hessian_r, SEXP groups_r, const int & B, const std::string & weights_type, SEXP beta_r, const double & level);
+extern "C" SEXP _capybara_wild_score_draws_(SEXP mx_r, SEXP resid_r, SEXP weights_r, SEXP hessian_r, SEXP groups_r, SEXP B, SEXP weights_type, SEXP beta_r, SEXP level) {
+  BEGIN_CPP4R
+    return cpp4r::as_sexp(wild_score_draws_(cpp4r::as_cpp<cpp4r::decay_t<SEXP>>(mx_r), cpp4r::as_cpp<cpp4r::decay_t<SEXP>>(resid_r), cpp4r::as_cpp<cpp4r::decay_t<SEXP>>(weights_r), cpp4r::as_cpp<cpp4r::decay_t<SEXP>>(hessian_r), cpp4r::as_cpp<cpp4r::decay_t<SEXP>>(groups_r), cpp4r::as_cpp<cpp4r::decay_t<const int &>>(B), cpp4r::as_cpp<cpp4r::decay_t<const std::string &>>(weights_type), cpp4r::as_cpp<cpp4r::decay_t<SEXP>>(beta_r), cpp4r::as_cpp<cpp4r::decay_t<const double &>>(level)));
+  END_CPP4R
+}
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
@@ -73,6 +80,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_capybara_fenegbin_fit_", (DL_FUNC) &_capybara_fenegbin_fit_, 9},
     {"_capybara_fepoisson_asymmetric_fit_", (DL_FUNC) &_capybara_fepoisson_asymmetric_fit_, 7},
     {"_capybara_compute_sandwich_vcov_", (DL_FUNC) &_capybara_compute_sandwich_vcov_, 6},
+    {"_capybara_wild_score_draws_", (DL_FUNC) &_capybara_wild_score_draws_, 9},
     {NULL, NULL, 0}
 };
 }
