@@ -17,13 +17,13 @@ permissions:
 
 jobs:
   check-cran:
-    uses: pachadotdev/r-actions/.github/workflows/check-cran.yaml@v2
+    uses: pachadotdev/r-actions/.github/workflows/check-cran.yaml@main
     with:
       setup: echo 'CAPYBARA_FULL_TESTING=yes' >> "$GITHUB_ENV"
 
   check-cran-extra:
     if: github.event_name == 'workflow_dispatch' && inputs.extra
-    uses: pachadotdev/r-actions/.github/workflows/check-cran.yaml@v2
+    uses: pachadotdev/r-actions/.github/workflows/check-cran.yaml@main
     with:
       extra: true
       setup: echo 'CAPYBARA_FULL_TESTING=yes' >> "$GITHUB_ENV"
