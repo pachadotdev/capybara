@@ -35,6 +35,7 @@ class ModelResult:
     _offset_spec: object = field(default=None, repr=False)
     _fe_names: tuple = field(default_factory=tuple, repr=False)
     _row_positions: np.ndarray | None = field(default=None, repr=False)
+    _bootstrap_data: tuple | None = field(default=None, repr=False)
     expectile: float | None = None
     appml_weights: pd.Series | None = None
     outer_converged: bool | None = None
@@ -90,6 +91,38 @@ class ModelResult:
         return pd.Series(result, index=newdata.index, name="prediction")
 
 
+@dataclass
+class WildBootstrapResult:
+    fit: ModelResult
+    coefficients: pd.Series
+    draws: pd.DataFrame
+    vcov: pd.DataFrame
+    se: pd.Series
+    p_value: pd.Series
+    ci: pd.DataFrame
+    level: float
+    n_clusters: int
+
+    def summary(self):
+        """Return the labelled bootstrap inference table."""
+        return pd.concat([self.coefficients.rename("estimate"),
+                          self.se.rename("std_error"), self.ci,
+                          self.p_value.rename("p_value")], axis=1)
+
+    def confint(self, level=None):
+        """Return basic bootstrap confidence intervals."""
+        level = self.level if level is None else level
+        if not isinstance(level, (int, float, np.number)) or not np.isrealobj(level) \
+                or not np.isfinite(level) or not 0 < level < 1:
+            raise ValueError("level must be between 0 and 1")
+        quantiles = np.quantile(self.draws.to_numpy(),
+                                [(1 - level) / 2, (1 + level) / 2], axis=0)
+        beta = self.coefficients.to_numpy()
+        return pd.DataFrame({"lower": 2 * beta - quantiles[1],
+                             "upper": 2 * beta - quantiles[0]},
+                            index=self.coefficients.index)
+
+
 def _vector(value, data, name, default):
     if value is None:
         return np.full(len(data), default, dtype=float)
@@ -102,7 +135,7 @@ def _vector(value, data, name, default):
 
 
 def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
-         iter_max, check_separation):
+         iter_max, check_separation, keep_tx=False):
     if not isinstance(data, pd.DataFrame) or data.empty:
         raise ValueError("data must be a non-empty pandas DataFrame")
     if not data.columns.is_unique:
@@ -194,7 +227,7 @@ def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
     intercept = "Intercept" in x.columns
     result = _core.fit(x_values, np.ascontiguousarray(y_values), w, off, codes,
                        cluster_codes, vcov, family, intercept, dev_tol, center_tol, iter_max,
-                       check_separation)
+                       check_separation, keep_tx)
     names = x.columns
     labels = ["estimate", "std_error", "statistic", "p_value"]
     table = pd.DataFrame(result["coef_table"], index=names, columns=labels)
@@ -204,6 +237,14 @@ def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
     covariance = pd.DataFrame(result["vcov"], index=names, columns=names)
     index = data.index.take(rows)
     separated_positions = np.asarray(result.get("separated", []), dtype=int)
+    bootstrap_data = None
+    if "tx" in result:
+        working = np.ones(len(rows), dtype=bool)
+        working[separated_positions] = False
+        bootstrap_data = (
+            rows[working], result["tx"], result["hessian"],
+            y_values[working] - result["fitted_values"][working], w[working],
+        )
     if not result["converged"]:
         warnings.warn("model did not converge", RuntimeWarning, stacklevel=3)
     effects = {name: pd.Series(values, index=fe_levels[name], name=name)
@@ -223,6 +264,7 @@ def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
         adj_r_squared=result.get("adj_r_squared"), fixed_effects=effects,
         vcov_type=vcov, _design_info=design_info, _offset_spec=offset,
         _fe_names=tuple(fe_names), _row_positions=rows.copy(),
+        _bootstrap_data=bootstrap_data,
     )
 
 
@@ -243,6 +285,99 @@ def feglm(formula, data, family="gaussian", weights=None, offset=None, vcov=None
 def fepoisson(formula, data, weights=None, offset=None, **kwargs):
     """Fit a Poisson GLM with optional fixed effects."""
     return feglm(formula, data, "poisson", weights, offset, **kwargs)
+
+
+def fepoisson_wild_bootstrap(formula, data, cluster=None, B=999, level=0.95,
+                             weights_type="rademacher", weights=None, offset=None,
+                             seed=None, *, vcov=None, dev_tol=1e-6,
+                             center_tol=1e-6, iter_max=50, check_separation=True):
+    """Fit Poisson once and bootstrap fixed-effect-residualized scores.
+
+    Cluster labels may be a column name or a row-aligned vector. The seed uses
+    NumPy's random generator; its draws are not identical to R's random stream.
+    """
+    if (isinstance(B, (bool, np.bool_)) or not isinstance(B, (int, float, np.number))
+            or not np.isrealobj(B) or not np.isfinite(B) or B < 2
+            or B != int(B) or B > np.iinfo(np.int32).max):
+        raise ValueError("B must be an integer of at least 2")
+    if (not isinstance(level, (int, float, np.number)) or not np.isrealobj(level)
+            or not np.isfinite(level) or not 0 < level < 1):
+        raise ValueError("level must be between 0 and 1")
+    if weights_type not in ("rademacher", "mammen", "normal"):
+        raise ValueError("weights_type must be 'rademacher', 'mammen', or 'normal'")
+    if not isinstance(data, pd.DataFrame) or data.empty:
+        raise ValueError("data must be a non-empty pandas DataFrame")
+    if isinstance(cluster, str):
+        cluster = data[cluster]
+    if cluster is not None:
+        cluster = np.asarray(cluster)
+        if cluster.ndim != 1 or len(cluster) != len(data):
+            raise ValueError("cluster must have one value per data row")
+
+    fit = _fit(formula, data, "poisson", weights, offset, vcov, dev_tol,
+               center_tol, iter_max, check_separation, keep_tx=True)
+    if not fit.converged:
+        raise ValueError("the full-sample Poisson model did not converge")
+    beta = fit.coefficients
+    if not np.isfinite(beta.to_numpy()).all():
+        raise ValueError("remove collinear regressors before bootstrapping")
+    if fit._bootstrap_data is None:
+        raise ValueError("the fit does not contain aligned bootstrap scores")
+    rows, tx, hessian, residuals, fit_weights = fit._bootstrap_data
+    n, p = tx.shape
+    if (n != len(rows) or p != len(beta) or hessian.shape != (p, p)
+            or len(residuals) != n or len(fit_weights) != n):
+        raise ValueError("the fit does not contain aligned bootstrap scores")
+    if cluster is None:
+        groups = np.arange(n)
+        n_clusters = n
+    else:
+        groups, levels = pd.factorize(cluster[rows], sort=False)
+        if (groups < 0).any():
+            raise ValueError("cluster must not contain missing values in the estimation sample")
+        n_clusters = len(levels)
+    if n_clusters < 2:
+        raise ValueError("at least two clusters are required for bootstrap inference")
+
+    scores = np.zeros((n_clusters, p))
+    np.add.at(scores, groups, tx * (residuals * fit_weights)[:, None])
+    if not np.isfinite(scores).all() or not np.isfinite(hessian).all():
+        raise ValueError("non-finite bootstrap scores or Hessian")
+    try:
+        influence = np.linalg.solve(hessian, scores.T).T
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("cannot solve the bootstrap Hessian system") from exc
+    if not np.isfinite(influence).all():
+        raise ValueError("cannot solve the bootstrap Hessian system")
+
+    rng = np.random.default_rng(seed)
+    draws = np.empty((int(B), p))
+    root5 = np.sqrt(5.0)
+    for start in range(0, int(B), 256):
+        size = (min(256, int(B) - start), n_clusters)
+        if weights_type == "rademacher":
+            wild = 2 * rng.integers(0, 2, size=size) - 1
+        elif weights_type == "mammen":
+            wild = np.where(rng.random(size) < (root5 + 1) / (2 * root5),
+                            -(root5 - 1) / 2, (root5 + 1) / 2)
+        else:
+            wild = rng.standard_normal(size)
+        draws[start:start + size[0]] = wild @ influence
+    p_value = (np.sum(np.abs(draws) >= np.abs(beta.to_numpy()), axis=0) + 1) / (int(B) + 1)
+    draws += beta.to_numpy()
+    covariance = np.atleast_2d(np.cov(draws, rowvar=False, ddof=1))
+    names = beta.index
+    draw_frame = pd.DataFrame(draws, columns=names)
+    quantiles = np.quantile(draws, [(1 - level) / 2, (1 + level) / 2], axis=0)
+    ci = pd.DataFrame({"lower": 2 * beta.to_numpy() - quantiles[1],
+                       "upper": 2 * beta.to_numpy() - quantiles[0]}, index=names)
+    return WildBootstrapResult(
+        fit=fit, coefficients=beta.copy(), draws=draw_frame,
+        vcov=pd.DataFrame(covariance, index=names, columns=names),
+        se=pd.Series(np.sqrt(np.diag(covariance)), index=names, name="std_error"),
+        p_value=pd.Series(p_value, index=names, name="p_value"),
+        ci=ci, level=float(level), n_clusters=n_clusters,
+    )
 
 
 def fepoisson_asymmetric(formula, data, weights=None, offset=None, *,

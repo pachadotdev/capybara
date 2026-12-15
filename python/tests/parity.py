@@ -1,5 +1,7 @@
 import csv
 import sys
+from contextlib import nullcontext
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -36,7 +38,10 @@ cases = {
 }
 
 
-def main(data_path, output_path, reference_path=None):
+def main(data_path, output_path, reference_path=None, weights_path=None):
+    if reference_path is not None and weights_path is None:
+        raise ValueError("R-generated bootstrap weights are required for parity comparison")
+    r_weights = pd.read_csv(weights_path) if weights_path is not None else None
     data = pd.read_csv(data_path, index_col=0)
     asym_data = data.loc[data.year == 1999].copy()
     data = data.loc[data.year.isin([1994, 1999])].copy()
@@ -88,13 +93,72 @@ def main(data_path, output_path, reference_path=None):
     assert lower.outer_converged
     assert lower.coefficients.iloc[0] < baseline.coefficients.iloc[0]
 
+    bootstrap_data = data.loc[data.year == 1999]
+    # Replay R's multipliers through the production RNG-to-weight transformations.
+    class FixedRNG:
+        def __init__(self, weights):
+            self.weights = weights
+            self.calls = 0
+
+        def _take(self, size):
+            if self.calls or size != self.weights.shape:
+                raise AssertionError("unexpected bootstrap weight request")
+            self.calls += 1
+            return self.weights
+
+        def integers(self, low, high, size):
+            weights = self._take(size)
+            if (low, high) != (0, 2) or not np.isin(weights, [-1, 1]).all():
+                raise AssertionError("invalid Rademacher weights")
+            return ((weights + 1) / 2).astype(int)
+
+        def random(self, size):
+            weights = self._take(size)
+            root5 = np.sqrt(5)
+            if not np.all(np.isclose(weights, -(root5 - 1) / 2)
+                          | np.isclose(weights, (root5 + 1) / 2)):
+                raise AssertionError("invalid Mammen weights")
+            return np.where(weights < 0, 0.0, 1.0)
+
+        def standard_normal(self, size):
+            return self._take(size)
+
+    for type in ("rademacher", "mammen", "normal"):
+        case = f"wild_bootstrap_{type}"
+        fixed_rng = None
+        if r_weights is not None:
+            selected = r_weights.loc[r_weights["type"] == type]
+            matrix = selected.pivot(index="draw", columns="group", values="value")
+            if (not np.array_equal(matrix.index, np.arange(1, 40))
+                    or not np.array_equal(matrix.columns, np.arange(1, len(matrix.columns) + 1))
+                    or not np.isfinite(matrix.to_numpy()).all()):
+                raise AssertionError(f"invalid R-generated weights for {type}")
+            fixed_rng = FixedRNG(matrix.to_numpy())
+        with (patch("capybara._model.np.random.default_rng", return_value=fixed_rng)
+              if fixed_rng is not None else nullcontext()):
+            bootstrap = cb.fepoisson_wild_bootstrap(
+                "ltrade ~ ldist | ctry1", bootstrap_data, cluster="ctry1",
+                weights="weight", offset="off", B=39, weights_type=type, seed=123)
+        if fixed_rng is not None and fixed_rng.calls != 1:
+            raise AssertionError("R-generated bootstrap weights were not used")
+        rows, tx, hessian, residuals, weights = bootstrap.fit._bootstrap_data
+        groups, levels = pd.factorize(bootstrap_data.iloc[rows].ctry1, sort=False)
+        scores = np.zeros((len(levels), tx.shape[1]))
+        np.add.at(scores, groups, tx * (residuals * weights)[:, None])
+        add(case, "coefficients", bootstrap.coefficients)
+        add(case, "hessian", hessian)
+        add(case, "score_crossprod", scores.T @ scores)
+        add(case, "n_clusters", [bootstrap.n_clusters])
+        for field in ("draws", "vcov", "se", "p_value", "ci"):
+            add(case, field, getattr(bootstrap, field))
+
     with open(output_path, "w", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(["case", "field", "i", "value"])
         writer.writerows(records)
 
     if reference_path is None:
-        print(f"Python: {len(cases)} models, {len(records)} numeric values written.")
+        print(f"Python: {len(cases) + 3} models, {len(records)} numeric values written.")
         return
 
     reference = pd.read_csv(reference_path).set_index(["case", "field", "i"])
@@ -117,7 +181,7 @@ def main(data_path, output_path, reference_path=None):
             failures.append(f"{case}/{field}: max absolute difference {error:.6g}")
     if failures:
         raise AssertionError("\n".join(failures))
-    print(f"R and Python match: {len(cases)} models, {len(records)} numeric values.")
+    print(f"R and Python match: {len(cases) + 3} models, {len(records)} numeric values.")
 
 
 if __name__ == "__main__":

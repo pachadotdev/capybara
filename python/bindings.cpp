@@ -125,7 +125,7 @@ static nb::dict fit(Matrix x_in, Vector y_in, Vector w_in, Vector offset_in,
                     const std::vector<Codes> &cluster_codes,
                     const std::string &vcov_type, const std::string &family,
                     bool intercept, double dev_tol, double center_tol,
-                    size_t iter_max, bool check_separation) {
+                    size_t iter_max, bool check_separation, bool keep_tx) {
   const size_t n = y_in.shape(0);
   mat X(x_in.data(), n, x_in.shape(1));
   vec y(y_in.data(), n);
@@ -149,6 +149,7 @@ static nb::dict fit(Matrix x_in, Vector y_in, Vector w_in, Vector offset_in,
   fe.structure_built = fe.K > 0;
   fe.update_weights(w);
   auto p = parameters(dev_tol, center_tol, iter_max, check_separation);
+  p.keep_tx = keep_tx;
   p.vcov_type = vcov_type == "dyadic" ? "m-estimator-dyadic" : vcov_type;
   field<uvec> cluster, entity1, entity2;
   const field<uvec> *cluster_ptr = nullptr, *entity1_ptr = nullptr,
@@ -216,6 +217,10 @@ static nb::dict fit(Matrix x_in, Vector y_in, Vector w_in, Vector offset_in,
     out["null_deviance"] = result.null_deviance;
     out["r_squared"] = result.r_squared;
     out["fixed_effects"] = fixed_effects(result.fixed_effects);
+    if (keep_tx && result.conv && result.has_tx) {
+      out["tx"] = array(result.TX);
+      out["hessian"] = array(result.hessian);
+    }
     std::vector<size_t> separated(result.separated_obs.begin(), result.separated_obs.end());
     out["separated"] = nb::cast(separated);
   }

@@ -3,7 +3,8 @@ import pandas as pd
 import pytest
 from scipy import stats
 
-from capybara import feglm, felm, fepoisson, fepoisson_asymmetric
+from capybara import (feglm, felm, fepoisson, fepoisson_asymmetric,
+                      fepoisson_wild_bootstrap)
 
 
 def test_weighted_felm_against_dummy_variable_regression():
@@ -247,3 +248,91 @@ def test_nonconverged_fit_does_not_expose_uninitialized_inference():
     assert fit.vcov.isna().all().all()
     with pytest.raises(ValueError, match="fixed effects are unavailable"):
         fit.predict(data)
+
+
+@pytest.mark.parametrize("weights_type", ["rademacher", "mammen", "normal"])
+def test_wild_bootstrap_against_weighted_dummy_projection(weights_type):
+    rng = np.random.default_rng(42)
+    n = 120
+    data = pd.DataFrame({
+        "x": rng.normal(size=n), "z": rng.normal(size=n),
+        "fe": np.arange(n) % 6, "cluster": np.arange(n) % 10,
+        "w": rng.uniform(.5, 2, n), "off": rng.uniform(-.2, .2, n),
+    }, index=np.arange(n) % 60)
+    data["y"] = rng.poisson(np.exp(.5 + .2 * data.x - .1 * data.z + data.off))
+    data.iloc[2, data.columns.get_loc("x")] = np.nan
+    data.iloc[2, data.columns.get_loc("cluster")] = np.nan
+    B = 39
+    result = fepoisson_wild_bootstrap(
+        "y ~ x + z | fe", data, cluster="cluster", weights="w", offset="off",
+        B=B, level=.8, weights_type=weights_type, seed=123, dev_tol=1e-12)
+    usable = data.dropna(subset=["x"]).reset_index(drop=True)
+    mu = result.fit.fitted_values.to_numpy()
+    x = usable[["x", "z"]].to_numpy()
+    dummies = pd.get_dummies(usable.fe, dtype=float).to_numpy()
+    irls_w = mu * usable.w.to_numpy()
+    fe_coef = np.linalg.solve(dummies.T @ (irls_w[:, None] * dummies),
+                              dummies.T @ (irls_w[:, None] * x))
+    mx = x - dummies @ fe_coef
+    hessian = mx.T @ (irls_w[:, None] * mx)
+    groups, levels = pd.factorize(usable.cluster, sort=False)
+    scores = np.zeros((len(levels), 2))
+    np.add.at(scores, groups, mx * ((usable.y.to_numpy() - mu) * usable.w.to_numpy())[:, None])
+    influence = np.linalg.solve(hessian, scores.T).T
+    rng = np.random.default_rng(123)
+    if weights_type == "rademacher":
+        wild = 2 * rng.integers(0, 2, size=(B, len(levels))) - 1
+    elif weights_type == "mammen":
+        root5 = np.sqrt(5)
+        wild = np.where(rng.random((B, len(levels))) < (root5 + 1) / (2 * root5),
+                        -(root5 - 1) / 2, (root5 + 1) / 2)
+    else:
+        wild = rng.standard_normal((B, len(levels)))
+    delta = wild @ influence
+    expected = delta + result.coefficients.to_numpy()
+    np.testing.assert_allclose(result.draws, expected, rtol=2e-6, atol=1e-8)
+    np.testing.assert_allclose(result.vcov, np.cov(expected, rowvar=False), rtol=2e-6)
+    np.testing.assert_allclose(result.se, np.std(expected, axis=0, ddof=1), rtol=2e-6)
+    q = np.quantile(delta, [.1, .9], axis=0)
+    np.testing.assert_allclose(result.ci["lower"], result.coefficients - q[1], rtol=2e-6)
+    np.testing.assert_allclose(result.ci["upper"], result.coefficients - q[0], rtol=2e-6)
+    np.testing.assert_allclose(result.p_value,
+                               (np.sum(abs(delta) >= abs(result.coefficients.to_numpy()),
+                                       axis=0) + 1) / (B + 1))
+    pd.testing.assert_frame_equal(result.confint(), result.ci)
+    assert not np.allclose(result.confint(.5), result.ci)
+    assert result.summary().columns.tolist() == [
+        "estimate", "std_error", "lower", "upper", "p_value"]
+    assert result.n_clusters == 10
+    assert result.draws.columns.tolist() == ["x", "z"]
+
+
+def test_wild_bootstrap_separation_and_validation():
+    rng = np.random.default_rng(4)
+    x = rng.normal(size=80)
+    group = np.repeat(["zero", "a", "b", "c"], 20)
+    y = rng.poisson(np.exp(1 + .2 * x))
+    y[:20] = 0
+    data = pd.DataFrame({"x": x, "y": y, "g": group}, index=np.arange(80) % 40)
+    result = fepoisson_wild_bootstrap("y ~ x | g", data, B=2, seed=42)
+    assert result.fit.nobs == result.n_clusters == 60
+    assert result.draws.shape == (2, 1)
+    clusters = group.astype(object)
+    clusters[:20] = None
+    clustered = fepoisson_wild_bootstrap(
+        "y ~ x | g", data, cluster=clusters, B=2, seed=42)
+    assert clustered.n_clusters == 3
+    pd.testing.assert_frame_equal(
+        result.draws, fepoisson_wild_bootstrap("y ~ x | g", data, B=2, seed=42).draws)
+    assert fepoisson_wild_bootstrap("y ~ x", data, B=2).draws.shape == (2, 2)
+    for kwargs in ({"B": 1}, {"B": 2.5}, {"level": np.nan},
+                   {"weights_type": "invalid"}, {"cluster": [1] * 80}):
+        with pytest.raises(ValueError):
+            fepoisson_wild_bootstrap("y ~ x", data, **kwargs)
+    data["cluster"] = 1.
+    data.loc[data.index == 2, "cluster"] = np.nan
+    with pytest.raises(ValueError, match="missing"):
+        fepoisson_wild_bootstrap("y ~ x", data, cluster="cluster")
+    data["x2"] = 2 * data.x
+    with pytest.raises(ValueError, match="collinear"):
+        fepoisson_wild_bootstrap("y ~ x + x2 | g", data)

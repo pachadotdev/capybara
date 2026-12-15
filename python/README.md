@@ -41,6 +41,28 @@ print(fit1.confint())
 print(fit2.predict(rose2004, type="response"))
 ```
 
+For wild score bootstrap inference, fit the Poisson model once and specify
+bootstrap clusters as a column name or a row-aligned vector:
+
+```python
+boot = capybara.fepoisson_wild_bootstrap(
+    "trade ~ ldist | ctry1", rose2004, cluster="ctry1",
+    B=999, weights_type="rademacher", seed=1
+)
+print(boot.summary())
+print(boot.confint(level=0.9))
+```
+
+`weights_type` can be `"rademacher"`, `"mammen"`, or `"normal"`. With no
+cluster, each observation receives its own wild weight. The result contains
+the original `fit`, `coefficients`, `draws`, bootstrap `vcov`, `se`, `p_value`,
+basic confidence intervals `ci`, `level`, and `n_clusters`. P-values are
+unstudentized, unrestricted-score tests with a plus-one Monte Carlo correction;
+no finite-cluster correction is applied. Collinear regressors are not supported.
+NumPy's seeded random stream is reproducible but differs from R's.
+Like the Python `fepoisson` API, this wrapper does not expose starting values
+or R's `control` object; common fitting controls are keyword arguments.
+
 `fepoisson_asymmetric` uses asymmetric residual weights for Poisson
 expectile estimation. Set `expectile` between 0 and 1 (exclusive); `0.5`
 returns the standard Poisson fit. `expectile_tol`, `expectile_iter_max`, and
@@ -86,14 +108,16 @@ predictions), and checks R results against base R models. The asymmetric
 Poisson cases use the full 1999 data to compare the 25% expectile against
 standard Poisson, as in the R test. Their coefficient comparison uses a
 relative tolerance of `2e-4`: R warm-starts the inner fits, while Python
-restarts them. The script requires `Rscript` and the installed R package.
+restarts them. For the bootstrap comparison, R exports its wild weights so
+both implementations can compare draws and inference despite using different
+random streams. The script requires `Rscript` and the installed R package.
 
 To run either side separately from `python/`:
 
 ```sh
-Rscript tests/parity.R datasets/rose2004.csv r-results.csv
+Rscript tests/parity.R datasets/rose2004.csv r-results.csv r-weights.csv
 python tests/parity.py datasets/rose2004.csv python-results.csv
 ```
 
-Pass `r-results.csv` as a third argument to the Python command to compare the
-results as well.
+Pass `r-results.csv r-weights.csv` as additional arguments to the Python
+command to compare the results as well.

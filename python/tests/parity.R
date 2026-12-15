@@ -115,4 +115,49 @@ stopifnot(
   isTRUE(asym_fits$asymmetric_lower$conv_outer),
   coef(asym_fits$asymmetric_lower)[1] < coef(asym_fits$asymmetric_baseline)[1]
 )
+bootstrap_data <- d[d$year == 1999, ]
+wild_weights <- list()
+for (type in c("rademacher", "mammen", "normal")) {
+  case <- paste0("wild_bootstrap_", type)
+  B <- 39L
+  bootstrap <- fepoisson_wild_bootstrap(
+    ltrade ~ ldist | ctry1, bootstrap_data, cluster = bootstrap_data$ctry1,
+    weights = "weight", offset = ~off, B = B, weights_type = type, seed = 123
+  )
+  fit <- bootstrap$fit
+  kept <- fit$model_indices
+  groups <- match(bootstrap_data$ctry1[kept], unique(bootstrap_data$ctry1[kept]))
+  scores <- rowsum(fit$tx * (fit$working_residuals * bootstrap_data$weight[kept]),
+                   groups, reorder = FALSE)
+
+  set.seed(123)
+  G <- bootstrap$n_clusters
+  w <- switch(type,
+    rademacher = sample(c(-1, 1), G * B, replace = TRUE),
+    mammen = {
+      s5 <- sqrt(5)
+      ifelse(runif(G * B) < (s5 + 1) / (2 * s5), -(s5 - 1) / 2, (s5 + 1) / 2)
+    },
+    normal = rnorm(G * B)
+  )
+  weights_matrix <- matrix(w, nrow = B, ncol = G, byrow = TRUE)
+  delta <- t(solve(fit$hessian, crossprod(scores, t(weights_matrix))))
+  stopifnot(isTRUE(all.equal(unname(bootstrap$draws),
+                             unname(sweep(delta, 2, bootstrap$coefficients, "+")),
+                             tolerance = 1e-10)))
+  wild_weights[[type]] <- data.frame(
+    type = type, draw = rep(seq_len(B), each = G),
+    group = rep(seq_len(G), times = B), value = w
+  )
+  add(case, "coefficients", bootstrap$coefficients)
+  add(case, "hessian", fit$hessian)
+  add(case, "score_crossprod", crossprod(scores))
+  add(case, "n_clusters", bootstrap$n_clusters)
+  for (field in c("draws", "vcov", "se", "p_value", "ci")) {
+    add(case, field, bootstrap[[field]])
+  }
+}
+if (length(args) >= 3) {
+  write.csv(do.call(rbind, wild_weights), args[3], row.names = FALSE)
+}
 write.csv(do.call(rbind, result), args[2], row.names = FALSE, na = "")
