@@ -7,6 +7,31 @@
 source(system.file("tinytest", "helper.R", package = "capybara"))
 
 local({
+  set.seed(42)
+  d <- data.frame(
+    y = rnorm(80),
+    x = rnorm(80),
+    fe = rep(1:4, each = 20),
+    cluster = rep(1:10, each = 8)
+  )
+
+  for (fit in list(felm, feglm)) {
+    expect_warning(
+      fit(y ~ x | fe | cluster, data = d, vcov = "iid"),
+      "conflicts with clustering"
+    )
+    expect_warning(
+      fit(y ~ x | 0 | cluster, data = d, vcov = "i"),
+      "conflicts with clustering"
+    )
+    expect_silent(fit(y ~ x | fe, data = d, vcov = "iid"))
+    expect_silent(fit(y ~ x | fe | 0, data = d, vcov = "iid"))
+    expect_silent(fit(y ~ x | fe | cluster, data = d))
+    expect_silent(fit(y ~ x | fe | cluster, data = d, vcov = "hetero"))
+  }
+})
+
+local({
   if (Sys.getenv("CAPYBARA_FULL_TESTING") != "yes") {
     return(NULL)
   }

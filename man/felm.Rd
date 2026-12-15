@@ -18,12 +18,13 @@ felm(formula = NULL, data = NULL, weights = NULL, vcov = NULL, control = NULL)
 \item{weights}{an optional string with the name of the prior weights variable in \code{data}.}
 
 \item{vcov}{an optional character string specifying the type of variance-covariance estimator.
- One of \code{"iid"} (default OLS, ignore cluster part of formula), \code{"hetero"} (heteroskedastic-robust
+ One of \code{"iid"} (model-based standard errors), \code{"hetero"} (heteroskedastic-robust
  HC0, computed in C++ - no cluster variable needed), \code{"cluster"} (one-way sandwich using the cluster
  variable in the formula), \code{"m-estimator"} (M-estimator one-way sandwich), or \code{"dyadic"}
  (Cameron-Miller dyadic sandwich; requires two entity variables in the third part of the formula).
  When \code{NULL} (default), the type is inferred from the formula: if a cluster variable is present the
- standard sandwich is used, otherwise the inverse Hessian (IID) is returned.}
+ standard sandwich is used, otherwise the inverse Hessian (IID) is returned.
+ Specifying \code{"iid"} with a cluster variable issues a warning and uses clustered standard errors.}
 
 \item{control}{a named list of parameters for controlling the fitting process. See \link{fit_control} for details.}
 }
