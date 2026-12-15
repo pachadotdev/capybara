@@ -28,6 +28,9 @@ rose2004["trade"] = numpy.exp(rose2004["ltrade"])
 
 fit1 = capybara.felm("ltrade ~ ldist + border | ctry1 + ctry2", rose2004)
 fit2 = capybara.fepoisson("trade ~ ldist + border | ctry1 + ctry2", rose2004)
+fit3 = capybara.fepoisson_asymmetric(
+    "trade ~ ldist + border | ctry1 + ctry2", rose2004, expectile=0.1
+)
 
 print(fit1.coefficients)
 print(fit2.coefficients)
@@ -37,6 +40,13 @@ print(fit1.confint())
 
 print(fit2.predict(rose2004, type="response"))
 ```
+
+`fepoisson_asymmetric` uses asymmetric residual weights for Poisson
+expectile estimation. Set `expectile` between 0 and 1 (exclusive); `0.5`
+returns the standard Poisson fit. `expectile_tol`, `expectile_iter_max`, and
+`expectile_trace` control the outer reweighting loop. Its `ModelResult` also
+provides `appml_weights`, `outer_converged`, `outer_iterations`,
+`objective_function`, and `negative_residuals_share`.
 
 `feglm` currently supports Gaussian and Poisson families. Formulas use Patsy
 syntax on the left of `|`, with fixed-effect column names separated by `+` on
@@ -72,8 +82,11 @@ environment activated, run:
 
 The R and Python runners independently read `datasets/rose2004.csv` and prepare
 the same model cases. The script compares their outputs (including inference and
-predictions), and checks R results against base R models. It requires `Rscript`
-and the installed R package.
+predictions), and checks R results against base R models. The asymmetric
+Poisson cases use the full 1999 data to compare the 25% expectile against
+standard Poisson, as in the R test. Their coefficient comparison uses a
+relative tolerance of `2e-4`: R warm-starts the inner fits, while Python
+restarts them. The script requires `Rscript` and the installed R package.
 
 To run either side separately from `python/`:
 

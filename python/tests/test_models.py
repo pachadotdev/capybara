@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
-from capybara import feglm, felm, fepoisson
+from capybara import feglm, felm, fepoisson, fepoisson_asymmetric
 
 
 def test_weighted_felm_against_dummy_variable_regression():
@@ -40,6 +40,45 @@ def test_poisson_offset_and_feglm_equivalence():
     np.testing.assert_allclose(fit.fitted_values, y, atol=1e-5)
     np.testing.assert_allclose(fit.coefficients, glm.coefficients)
     assert fit.converged
+
+
+def test_asymmetric_poisson_symmetric_expectile_matches_standard_fit():
+    rng = np.random.default_rng(26)
+    x = rng.normal(size=120)
+    group = np.arange(120) % 4
+    data = pd.DataFrame({
+        "x": x, "group": group,
+        "y": rng.poisson(np.exp(.4 * x + group / 8)),
+    })
+    standard = fepoisson("y ~ x | group", data)
+    asymmetric = fepoisson_asymmetric(
+        "y ~ x | group", data, expectile=.5)
+    np.testing.assert_allclose(asymmetric.coefficients, standard.coefficients)
+    np.testing.assert_allclose(asymmetric.fitted_values, standard.fitted_values)
+    assert asymmetric.outer_converged
+    assert asymmetric.outer_iterations == 1
+    assert asymmetric.expectile == .5
+
+
+def test_asymmetric_poisson_reweights_and_reports_diagnostics():
+    rng = np.random.default_rng(27)
+    x = rng.normal(size=100)
+    data = pd.DataFrame({"x": x, "y": rng.poisson(np.exp(.3 + .5*x))},
+                        index=np.arange(100) % 50)
+    data.iloc[4, data.columns.get_loc("x")] = np.nan
+    fit = fepoisson_asymmetric(
+        "y ~ x", data, expectile=.2, expectile_iter_max=100)
+    standard = fepoisson("y ~ x", data)
+    assert fit.converged and fit.outer_converged
+    assert fit.outer_iterations <= 100
+    assert fit.appml_weights.index.equals(fit.fitted_values.index)
+    assert set(fit.appml_weights.unique()) == {.2, .8}
+    assert not np.allclose(fit.coefficients, standard.coefficients)
+    assert 0 <= fit.negative_residuals_share <= 1
+    with pytest.raises(ValueError, match="expectile"):
+        fepoisson_asymmetric("y ~ x", data)
+    with pytest.raises(ValueError, match="expectile"):
+        fepoisson_asymmetric("y ~ x", data, expectile="0.2")
 
 
 def test_no_fixed_effect_intercept_and_gaussian():

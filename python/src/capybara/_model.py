@@ -34,6 +34,13 @@ class ModelResult:
     _design_info: object = field(default=None, repr=False)
     _offset_spec: object = field(default=None, repr=False)
     _fe_names: tuple = field(default_factory=tuple, repr=False)
+    _row_positions: np.ndarray | None = field(default=None, repr=False)
+    expectile: float | None = None
+    appml_weights: pd.Series | None = None
+    outer_converged: bool | None = None
+    outer_iterations: int | None = None
+    objective_function: float | None = None
+    negative_residuals_share: float | None = None
 
     def summary(self):
         """Return the labelled coefficient table."""
@@ -215,7 +222,7 @@ def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
         df_residual=result.get("df_residual"), r_squared=result.get("r_squared"),
         adj_r_squared=result.get("adj_r_squared"), fixed_effects=effects,
         vcov_type=vcov, _design_info=design_info, _offset_spec=offset,
-        _fe_names=tuple(fe_names),
+        _fe_names=tuple(fe_names), _row_positions=rows.copy(),
     )
 
 
@@ -236,3 +243,107 @@ def feglm(formula, data, family="gaussian", weights=None, offset=None, vcov=None
 def fepoisson(formula, data, weights=None, offset=None, **kwargs):
     """Fit a Poisson GLM with optional fixed effects."""
     return feglm(formula, data, "poisson", weights, offset, **kwargs)
+
+
+def fepoisson_asymmetric(formula, data, weights=None, offset=None, *,
+                         expectile=None, expectile_tol=1e-12,
+                         expectile_iter_max=50, expectile_trace=False,
+                         **kwargs):
+    """Fit an asymmetric Poisson model using expectile reweighting."""
+    if (isinstance(expectile, (bool, np.bool_))
+            or not isinstance(expectile, (int, float, np.number))
+            or not np.isrealobj(expectile) or not np.isfinite(expectile)
+            or not 0 < expectile < 1):
+        raise ValueError("expectile must be specified and between 0 and 1")
+    if (not isinstance(expectile_tol, (int, float, np.number))
+            or not np.isrealobj(expectile_tol) or not np.isfinite(expectile_tol)
+            or expectile_tol <= 0):
+        raise ValueError("expectile_tol must be finite and positive")
+    if (isinstance(expectile_iter_max, bool)
+            or not isinstance(expectile_iter_max, int)
+            or expectile_iter_max < 1):
+        raise ValueError("expectile_iter_max must be a positive integer")
+    if not isinstance(expectile_trace, (bool, np.bool_)):
+        raise ValueError("expectile_trace must be a boolean")
+
+    fit = fepoisson(formula, data, weights=weights, offset=offset, **kwargs)
+    base_weights = _vector(weights, data, "weights", 1.0)
+    if (np.isinf(base_weights).any() or (base_weights < 0).any()
+            or not (base_weights > 0).any()):
+        raise ValueError("weights must be non-negative with at least one positive value")
+
+    frame = data.reset_index(drop=True)
+    response, _ = patsy.dmatrices(
+        formula.split("|", 1)[0], frame, return_type="dataframe")
+    response_values = np.full(len(data), np.nan)
+    response_values[response.index.to_numpy(dtype=int)] = response.iloc[:, 0].to_numpy()
+
+    positions = fit._row_positions
+    if positions is None:
+        raise RuntimeError("Poisson fit did not retain observation positions")
+
+    def asymmetric_weights(model):
+        rows = model._row_positions
+        if rows is None:
+            raise RuntimeError("Poisson fit did not retain observation positions")
+        fitted = model.fitted_values.to_numpy()
+        residuals = response_values[rows] - fitted
+        result = np.zeros(len(data), dtype=float)
+        usable = np.isfinite(fitted) & np.isfinite(residuals)
+        result[rows[usable]] = np.where(residuals[usable] < 0, 1 - expectile, expectile)
+        return result
+
+    appml = asymmetric_weights(fit)
+    if expectile == 0.5 or not fit.converged:
+        fit.expectile = float(expectile)
+        fit.appml_weights = pd.Series(
+            appml[positions], index=fit.fitted_values.index, name="appml_weights")
+        fit.outer_converged = fit.converged
+        fit.outer_iterations = 1 if expectile == 0.5 else 0
+        fit.objective_function = 0.0 if expectile == 0.5 else float("inf")
+        residuals = response_values[positions] - fit.fitted_values.to_numpy()
+        usable = np.isfinite(residuals)
+        fit.negative_residuals_share = (
+            float(np.mean(residuals[usable] < 0)) if usable.any() else 0.0)
+        return fit
+
+    previous = np.nan_to_num(fit.coefficients.to_numpy(), nan=0.0)
+    objective = float("inf")
+    outer_converged = False
+
+    for iteration in range(1, expectile_iter_max + 1):
+        fit = fepoisson(
+            formula, data, weights=base_weights * appml, offset=offset, **kwargs)
+        if not fit.converged:
+            break
+        current = np.nan_to_num(fit.coefficients.to_numpy(), nan=0.0)
+        objective = float(np.dot(current - previous, current - previous))
+        scale = max(float(np.linalg.norm(current)), 1.0)
+        threshold = max(1e-28, (expectile_tol * scale) ** 2)
+        if expectile_trace:
+            print(f"APPML iteration {iteration}: objective function = {objective:.6e}")
+        if objective <= threshold:
+            outer_converged = True
+            break
+        previous = current
+        appml = asymmetric_weights(fit)
+
+    if not outer_converged and fit.converged and iteration == expectile_iter_max:
+        fit = fepoisson(
+            formula, data, weights=base_weights * appml, offset=offset, **kwargs)
+
+    fit.expectile = float(expectile)
+    fit.appml_weights = pd.Series(
+        appml[fit._row_positions], index=fit.fitted_values.index,
+        name="appml_weights")
+    fit.outer_converged = outer_converged
+    fit.outer_iterations = iteration
+    fit.objective_function = objective
+    residuals = response_values[fit._row_positions] - fit.fitted_values.to_numpy()
+    usable = np.isfinite(residuals)
+    fit.negative_residuals_share = (
+        float(np.mean(residuals[usable] < 0)) if usable.any() else 0.0)
+    if not outer_converged:
+        warnings.warn("asymmetric Poisson algorithm did not converge",
+                      RuntimeWarning, stacklevel=2)
+    return fit

@@ -2,6 +2,7 @@ args <- commandArgs(trailingOnly = TRUE)
 library(capybara)
 
 d <- read.csv(args[1], row.names = 1, check.names = FALSE)
+asym_data <- subset(d, year == 1999)
 d <- subset(d, year %in% c(1994, 1999))
 d <- d[d$ltrade > quantile(d$ltrade, 0.75), ]
 d$trade <- exp(d$ltrade)
@@ -33,10 +34,13 @@ cases <- list(
                                "weight", TRUE),
   poisson_cluster = list("fepoisson", "trade ~ ldist | ctry1 | year"),
   poisson_hetero = list("fepoisson", "trade ~ ldist | ctry1"),
-  poisson_dyadic = list("fepoisson", "trade ~ ldist | year | ctry1 + ctry2")
+  poisson_dyadic = list("fepoisson", "trade ~ ldist | year | ctry1 + ctry2"),
+  asymmetric_lower = list("fepoisson_asymmetric", "ltrade ~ ldist | ctry1"),
+  asymmetric_baseline = list("fepoisson", "ltrade ~ ldist | ctry1")
 )
 
 result <- list()
+asym_fits <- list()
 add <- function(case, field, value) {
   result[[length(result) + 1L]] <<- data.frame(
     case = case, field = field, i = seq_along(value),
@@ -49,6 +53,7 @@ for (case in names(cases)) {
     limits <- quantile(d$ltrade, c(0.25, 0.75))
     training <- d[d$ltrade >= limits[1] & d$ltrade <= limits[2], ]
   }
+  if (startsWith(case, "asymmetric_")) training <- asym_data
   call_args <- list(formula = as.formula(spec[[2]]), data = training)
   if (length(spec) >= 3) call_args$weights <- spec[[3]]
   if (length(spec) >= 4) call_args$offset <- ~off
@@ -56,7 +61,15 @@ for (case in names(cases)) {
   if (grepl("_iid_cluster$", case)) call_args$vcov <- "iid"
   if (grepl("_m$", case)) call_args$vcov <- "m-estimator"
   if (grepl("_dyadic$", case)) call_args$vcov <- "dyadic"
+  if (spec[[1]] == "fepoisson_asymmetric") {
+    call_args$control <- fit_control(expectile = 0.25, return_fe = TRUE)
+  }
   fit <- do.call(get(spec[[1]]), call_args)
+  if (startsWith(case, "asymmetric_")) asym_fits[[case]] <- fit
+  if (startsWith(case, "asymmetric_")) {
+    add(case, "coefficients", coef(fit))
+    next
+  }
   add(case, "coef_table", fit$coef_table)
   v <- matrix(NA_real_, nrow(fit$coef_table), nrow(fit$coef_table))
   keep <- which(!is.na(fit$coef_table[, 1]))
@@ -98,4 +111,8 @@ for (case in names(cases)) {
                                tolerance = 5e-2)))
   }
 }
+stopifnot(
+  isTRUE(asym_fits$asymmetric_lower$conv_outer),
+  coef(asym_fits$asymmetric_lower)[1] < coef(asym_fits$asymmetric_baseline)[1]
+)
 write.csv(do.call(rbind, result), args[2], row.names = FALSE, na = "")

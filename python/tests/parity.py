@@ -30,11 +30,15 @@ cases = {
     "poisson_cluster": (cb.fepoisson, "trade ~ ldist | ctry1 | year", {}),
     "poisson_hetero": (cb.fepoisson, "trade ~ ldist | ctry1", {"vcov": "hetero"}),
     "poisson_dyadic": (cb.fepoisson, "trade ~ ldist | year | ctry1 + ctry2", {"vcov": "dyadic"}),
+    "asymmetric_lower": (cb.fepoisson_asymmetric, "ltrade ~ ldist | ctry1",
+                         {"expectile": .25}),
+    "asymmetric_baseline": (cb.fepoisson, "ltrade ~ ldist | ctry1", {}),
 }
 
 
 def main(data_path, output_path, reference_path=None):
     data = pd.read_csv(data_path, index_col=0)
+    asym_data = data.loc[data.year == 1999].copy()
     data = data.loc[data.year.isin([1994, 1999])].copy()
     data = data.loc[data.ltrade > data.ltrade.quantile(.75)].copy()
     data["trade"] = np.exp(data.ltrade)
@@ -45,6 +49,7 @@ def main(data_path, output_path, reference_path=None):
     data["weight"] = 1 + (sequence % 5) / 10
     data["off"] = (sequence % 7) / 100
     records = []
+    asym_fits = {}
 
     def add(case, field, values):
         for i, value in enumerate(np.asarray(values).ravel(order="F"), 1):
@@ -55,7 +60,13 @@ def main(data_path, output_path, reference_path=None):
         if case == "poisson_subset":
             lower, upper = data.ltrade.quantile([.25, .75])
             training = data.loc[data.ltrade.between(lower, upper)]
+        if case.startswith("asymmetric_"):
+            training = asym_data
         fit = estimator(formula, training, **kwargs)
+        if case.startswith("asymmetric_"):
+            asym_fits[case] = fit
+            add(case, "coefficients", fit.coefficients)
+            continue
         add(case, "coef_table", fit.coef_table)
         add(case, "vcov", fit.vcov)
         add(case, "confint", fit.confint())
@@ -71,6 +82,11 @@ def main(data_path, output_path, reference_path=None):
                 add(case, name, [getattr(fit, name)])
         for name, effect in fit.fixed_effects.items():
             add(case, f"fe_{name}", effect.sort_index(key=lambda x: x.map(str)))
+
+    lower = asym_fits["asymmetric_lower"]
+    baseline = asym_fits["asymmetric_baseline"]
+    assert lower.outer_converged
+    assert lower.coefficients.iloc[0] < baseline.coefficients.iloc[0]
 
     with open(output_path, "w", newline="") as stream:
         writer = csv.writer(stream)
@@ -93,8 +109,10 @@ def main(data_path, output_path, reference_path=None):
     for (case, field), expected in reference.groupby(level=["case", "field"], sort=False):
         found = actual.loc[expected.index, "value"].to_numpy()
         expected = expected["value"].to_numpy()
-        atol = 1e-12 if field in ("coef_table", "vcov", "confint") else 2e-6
-        if not np.allclose(found, expected, rtol=2e-5, atol=atol, equal_nan=True):
+        atol = 1e-12 if field in ("coef_table", "vcov", "confint", "coefficients") else 2e-6
+        # R warm-starts the APPML inner fits; Python restarts them at each iteration.
+        rtol = 2e-4 if case == "asymmetric_lower" else 2e-5
+        if not np.allclose(found, expected, rtol=rtol, atol=atol, equal_nan=True):
             error = np.nanmax(np.abs(found - expected))
             failures.append(f"{case}/{field}: max absolute difference {error:.6g}")
     if failures:
