@@ -25,4 +25,8 @@ jobs:
     uses: pachadotdev/r-actions/.github/workflows/check-cran.yaml@main
     with:
       extra: true
-      setup: echo 'CAPYBARA_FULL_TESTING=yes' >> "$GITHUB_ENV"
+      # Avoid OpenMP worker TLS allocations in Valgrind; regular checks retain parallel coverage.
+      setup: |
+        echo 'CAPYBARA_FULL_TESTING=yes' >> "$GITHUB_ENV"
+        echo 'CAPYBARA_NCORES=1' >> "$GITHUB_ENV"
+        echo 'OMP_THREAD_LIMIT=1' >> "$GITHUB_ENV"
