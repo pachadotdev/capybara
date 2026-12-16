@@ -86,7 +86,7 @@ inline double dev_resids_(const vec &y, const MuType &mu, const double &theta,
     return 2.0 * sum;
 
   default:
-    stop("Unknown family");
+    python::raise_error("Unknown family");
   }
   return 0.0;
 }
@@ -141,7 +141,7 @@ inline vec link_inv(const vec &eta, const Family family_type) {
     }
     break;
   default:
-    stop("Unknown family");
+    python::raise_error("Unknown family");
   }
   return mu;
 }
@@ -163,7 +163,7 @@ inline bool valid_eta(const vec &eta, const Family family_type) {
   case INV_GAUSSIAN:
     return eta.min() > 0.0;
   default:
-    stop("Unknown family");
+    python::raise_error("Unknown family");
   }
   return false;
 }
@@ -185,7 +185,7 @@ inline bool valid_mu(const vec &mu, const Family family_type) {
   case PROBIT:
     return mu.min() > 0.0 && mu.max() < 1.0;
   default:
-    stop("Unknown family");
+    python::raise_error("Unknown family");
   }
   return false;
 }

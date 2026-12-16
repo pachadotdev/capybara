@@ -14,7 +14,7 @@ inline vec inverse_link_derivative(const vec &eta, const Family family_type) {
   case NEG_BIN:
     return exp(eta);
   default:
-    stop("Unknown family");
+    python::raise_error("Unknown family");
   }
   return vec();
 }
@@ -29,7 +29,7 @@ inline vec variance(const vec &mu, const double &theta,
   case NEG_BIN:
     return mu + square(mu) / theta;
   default:
-    stop("Unknown family");
+    python::raise_error("Unknown family");
   }
   return vec();
 }

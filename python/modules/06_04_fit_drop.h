@@ -29,7 +29,7 @@ inline SeparationResult check_group_separation(const vec &y, const vec &w,
 
   // Validate input dimensions match FE map structure
   if (n != fe_map.n_obs || w.n_elem != fe_map.n_obs) {
-    cpp4r::stop(
+    python::raise_error(
         "check_group_separation: dimension mismatch (y: %u, w: %u, fe_map: %u)",
         (unsigned)n, (unsigned)w.n_elem, (unsigned)fe_map.n_obs);
   }
@@ -42,7 +42,7 @@ inline SeparationResult check_group_separation(const vec &y, const vec &w,
     const std::vector<uword> &map_k = fe_map.fe_map[k];
 
     if (map_k.size() != n) {
-      cpp4r::stop("check_group_separation: fe_map[%u].size() != n (%u != %u)",
+      python::raise_error("check_group_separation: fe_map[%u].size() != n (%u != %u)",
                   (unsigned)k, (unsigned)map_k.size(), (unsigned)n);
     }
 
@@ -50,7 +50,7 @@ inline SeparationResult check_group_separation(const vec &y, const vec &w,
     for (uword i = 0; i < n; ++i) {
       const uword g = map_k[i];
       if (g >= n_grp) {
-        cpp4r::stop("check_group_separation: group index out of bounds (g=%u "
+        python::raise_error("check_group_separation: group index out of bounds (g=%u "
                     ">= n_groups[%u]=%u for obs %u)",
                     (unsigned)g, (unsigned)k, (unsigned)n_grp, (unsigned)i);
       }

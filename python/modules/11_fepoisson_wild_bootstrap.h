@@ -29,12 +29,12 @@ wild_score_bootstrap(const mat &mx, const vec &resid, const vec &weights,
   for (uword i = 0; i < n; ++i) {
     const double r = resid(i) * (weights.n_elem ? weights(i) : 1.0);
     if (!std::isfinite(r) || groups[i] < 1 || groups[i] > G) {
-      cpp4r::stop("Non-finite or invalid bootstrap scores");
+      python::raise_error("Non-finite or invalid bootstrap scores");
     }
     for (uword j = 0; j < p; ++j) {
       const double x = mx(i, j);
       if (!std::isfinite(x))
-        cpp4r::stop("Non-finite bootstrap design matrix");
+        python::raise_error("Non-finite bootstrap design matrix");
       scores(groups[i] - 1, j) += x * r;
     }
   }
@@ -43,7 +43,7 @@ wild_score_bootstrap(const mat &mx, const vec &resid, const vec &weights,
   if (!hessian.is_finite() ||
       !solve(influence, hessian, scores.t(), solve_opts::no_approx) ||
       !influence.is_finite()) {
-    cpp4r::stop("Cannot solve the bootstrap Hessian system");
+    python::raise_error("Cannot solve the bootstrap Hessian system");
   }
 
   WildBootstrapResult result;

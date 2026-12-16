@@ -75,7 +75,7 @@ inline SeparationResult check_separation(const vec &y, const mat &X,
       if (simplex_result.separated_obs.n_elem > 0) {
         const uword max_idx = simplex_result.separated_obs.max();
         if (max_idx >= boundary_sample.n_elem) {
-          cpp4r::stop("Internal error in simplex separation: max index %u >= "
+          python::raise_error("Internal error in simplex separation: max index %u >= "
                       "boundary_sample size %u",
                       (unsigned)max_idx, (unsigned)boundary_sample.n_elem);
         }

@@ -14,5 +14,5 @@ test = ["pytest>=7"]
 
 [tool.scikit-build]
 wheel.packages = ["src/capybara"]
-sdist.include = ["armadillo/**", "modules/*.h", "armadillo.hpp", "bridge.h", "bindings.cpp", "CMakeLists.txt"]
+sdist.include = ["armadillo/**", "modules/*.h", "armadillo.hpp", "bindings.cpp", "CMakeLists.txt"]
 sdist.exclude = ["**/__pycache__/**", "**/.pytest_cache/**", "**/*.pyc"]

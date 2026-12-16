@@ -13,23 +13,29 @@
 namespace nb = nanobind;
 using namespace arma;
 
-namespace cpp4r {
+namespace python {
 template <typename... Args>
-[[noreturn]] void stop(const char *format, Args... args) {
-  const int size = std::snprintf(nullptr, 0, format, args...);
-  std::vector<char> message(static_cast<size_t>(size) + 1);
-  std::snprintf(message.data(), message.size(), format, args...);
-  throw std::runtime_error(message.data());
+[[noreturn]] void raise_error(const char *format, Args... args) {
+  PyErr_Format(PyExc_RuntimeError, format, args...);
+  throw nb::python_error();
+}
+
+template <typename... Args>
+inline void message(const char *format, Args... args) {
+  PySys_WriteStderr(format, args...);
+}
+
+inline void message(const std::string &text) {
+  PySys_WriteStderr("%s", text.c_str());
 }
 }
-using cpp4r::stop;
 
 inline void check_user_interrupt() {
   if (PyErr_CheckSignals() != 0)
     throw nb::python_error();
 }
 
-#include "bridge.h"
+#include "modules/00_py_arma_bridge.h"
 #include "modules/01_01_center_helpers.h"
 #include "modules/01_02_center_acceleration.h"
 #include "modules/01_03_center_stammann.h"

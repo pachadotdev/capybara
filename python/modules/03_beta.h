@@ -163,7 +163,7 @@ inline InferenceBeta get_beta(const mat &X, const vec &y, const vec &y_orig,
   uword rank_out = 0;
 
   if (!chol_rank(R_rank, excluded_cols, rank_out, XtX, "upper", 1e-10)) {
-    cpp4r::stop("Failed to solve normal equations for beta estimation.");
+    python::raise_error("Failed to solve normal equations for beta estimation.");
   }
 
   // Independent columns (excluded_cols == 0 means kept)
@@ -184,7 +184,7 @@ inline InferenceBeta get_beta(const mat &X, const vec &y, const vec &y_orig,
     vec beta_sub;
     if (!solve(beta_sub, trimatl(R_sub.t()), Xty_sub, solve_opts::fast) ||
         !solve(beta_sub, trimatu(R_sub), beta_sub, solve_opts::fast)) {
-      cpp4r::stop("Failed to solve triangular system in beta estimation.");
+      python::raise_error("Failed to solve triangular system in beta estimation.");
     }
 
     // Scatter into full beta vector

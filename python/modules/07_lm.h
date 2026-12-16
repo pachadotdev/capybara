@@ -402,7 +402,7 @@ felm_fit(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
   std::chrono::duration<double> center_duration = tcenter1 - tcenter0;
   std::ostringstream center_msg;
   center_msg << "Centering time: " << center_duration.count() << " seconds.\n";
-  cpp4r::message(center_msg.str());
+  python::message(center_msg.str());
 #endif
 
   if (params.keep_tx && P > 0) {
@@ -511,7 +511,7 @@ felm_fit(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
   std::chrono::duration<double> solve_duration = tsolve1 - tsolve0;
   std::ostringstream solve_msg;
   solve_msg << "Solving time: " << solve_duration.count() << " seconds.\n";
-  cpp4r::message(solve_msg.str());
+  python::message(solve_msg.str());
 #endif
 
   result.residuals = ws->y_original - result.fitted_values;

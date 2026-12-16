@@ -223,7 +223,7 @@ subset_for_separation(const vec &beta, const vec &eta, const vec &y,
   if (separated_obs.n_elem > 0) {
     const uword max_sep = separated_obs.max();
     if (max_sep >= sub.n_orig) {
-      cpp4r::stop("Internal error: separated index %u >= n_orig %u",
+      python::raise_error("Internal error: separated index %u >= n_orig %u",
                   (unsigned)max_sep, (unsigned)sub.n_orig);
     }
   }
@@ -234,7 +234,7 @@ subset_for_separation(const vec &beta, const vec &eta, const vec &y,
   sub.n_kept = sub.keep_idx.n_elem;
 
   if (sub.n_kept == 0) {
-    cpp4r::stop("All observations are separated - cannot fit model");
+    python::raise_error("All observations are separated - cannot fit model");
   }
 
   // Subset all data to non-separated observations
@@ -306,11 +306,11 @@ inline void expand_separation_result(InferenceGLM &result,
                                      const uvec *separated_coefs = nullptr) {
   // Validate result dimensions before mapping back
   if (result_sub.eta.n_elem != sub.n_kept) {
-    cpp4r::stop("Internal error: result_sub.eta has %u elements, expected %u",
+    python::raise_error("Internal error: result_sub.eta has %u elements, expected %u",
                 (unsigned)result_sub.eta.n_elem, (unsigned)sub.n_kept);
   }
   if (result_sub.fitted_values.n_elem != sub.n_kept) {
-    cpp4r::stop("Internal error: result_sub.fitted_values has %u elements, "
+    python::raise_error("Internal error: result_sub.fitted_values has %u elements, "
                 "expected %u",
                 (unsigned)result_sub.fitted_values.n_elem,
                 (unsigned)sub.n_kept);
@@ -407,7 +407,7 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
                "/////////////////////////////////\n"
                "Initial memory: "
             << mem_start << " MB\n";
-  cpp4r::message(feglm_msg.str());
+  python::message(feglm_msg.str());
 #endif
 
   const uword n = y.n_elem;
@@ -473,7 +473,7 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
   // mean(y)==0 (Poisson/NegBin) or mean(y) in {0,1} (Binomial/Probit)
   SeparationResult group_sep_result;
 #ifdef CAPYBARA_DEBUG
-  cpp4r::message("Before separation check - n=%u, X.n_cols=%u, fe_map.K=%u, "
+  python::message("Before separation check - n=%u, X.n_cols=%u, fe_map.K=%u, "
                  "check_sep=%d\n",
                  (unsigned)n, (unsigned)X.n_cols, (unsigned)fe_map.K,
                  (int)params.check_separation);
@@ -482,11 +482,11 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
       (family_type == POISSON || family_type == NEG_BIN ||
        family_type == BINOMIAL || family_type == PROBIT)) {
 #ifdef CAPYBARA_DEBUG
-    cpp4r::message("Running group separation check\n");
+    python::message("Running group separation check\n");
 #endif
     group_sep_result = check_group_separation(y, w, fe_map, family_type);
 #ifdef CAPYBARA_DEBUG
-    cpp4r::message("group_sep found %u separated obs\n",
+    python::message("group_sep found %u separated obs\n",
                    (unsigned)group_sep_result.num_separated);
 #endif
   }
@@ -496,13 +496,13 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
   if (family_type == Family::POISSON && !skip_separation_check &&
       params.check_separation) {
 #ifdef CAPYBARA_DEBUG
-    cpp4r::message("Running Poisson separation check\n");
+    python::message("Running Poisson separation check\n");
 #endif
     // Use weights with group-separated obs already zeroed
     vec w_for_sep = w;
     if (group_sep_result.num_separated > 0) {
 #ifdef CAPYBARA_DEBUG
-      cpp4r::message("Zeroing weights for %u group-separated obs, max_idx=%u, "
+      python::message("Zeroing weights for %u group-separated obs, max_idx=%u, "
                      "w.n_elem=%u\n",
                      (unsigned)group_sep_result.num_separated,
                      (unsigned)group_sep_result.separated_obs.max(),
@@ -593,7 +593,7 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
   std::ostringstream sep_msg;
   sep_msg << "Separation detection time: " << sep_duration.count()
           << " seconds. Memory: " << mem_after_sep << " MB\n";
-  cpp4r::message(sep_msg.str());
+  python::message(sep_msg.str());
   auto tcoll0 = std::chrono::high_resolution_clock::now();
 #endif
 
@@ -673,7 +673,7 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
   std::ostringstream collin_msg;
   collin_msg << "Collinearity check time: " << collin_duration.count()
              << " seconds. Memory: " << mem_after_collin << " MB\n";
-  cpp4r::message(collin_msg.str());
+  python::message(collin_msg.str());
 #endif
 
   const uword p_working = X.n_cols;
@@ -759,7 +759,7 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
   }
 
 #ifdef CAPYBARA_DEBUG
-  cpp4r::message("/// Begin GLM iterations...\n");
+  python::message("/// Begin GLM iterations...\n");
   auto tglmiter0 = std::chrono::high_resolution_clock::now();
 #endif
 
@@ -819,7 +819,7 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
     std::ostringstream wwnu_msg;
     wwnu_msg << "Working weights and nu time: " << wwnu_duration.count()
              << " seconds. Memory: " << mem_ww << " MB\n";
-    cpp4r::message(wwnu_msg.str());
+    python::message(wwnu_msg.str());
 #endif
 
     // Weighted least squares via felm_fit (no copy needed - felm_fit uses
@@ -850,7 +850,7 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
 
 // Check dimensions before step-halving
 #ifdef CAPYBARA_DEBUG
-    cpp4r::message("iteration=%u, beta.n_elem=%u, beta0.n_elem=%u, "
+    python::message("iteration=%u, beta.n_elem=%u, beta0.n_elem=%u, "
                    "beta_upd_reduced.n_elem=%u, "
                    "has_collinearity=%d, non_collinear_cols.n_elem=%u, "
                    "X.n_cols=%u, p=%u, full_p=%u\n",
@@ -863,7 +863,7 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
     if (collin_result.has_collinearity &&
         collin_result.non_collinear_cols.n_elem > 0) {
 #ifdef CAPYBARA_DEBUG
-      cpp4r::message("non_collinear_cols max=%u\n",
+      python::message("non_collinear_cols max=%u\n",
                      (unsigned)collin_result.non_collinear_cols.max());
 #endif
     }
@@ -882,15 +882,15 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
         if (idx.n_elem > 0) {
           uword max_idx = idx.max();
           if (max_idx >= beta.n_elem) {
-            cpp4r::stop("Index out of bounds: max_idx=%u >= beta.n_elem=%u",
+            python::raise_error("Index out of bounds: max_idx=%u >= beta.n_elem=%u",
                         (unsigned)max_idx, (unsigned)beta.n_elem);
           }
           if (max_idx >= beta0.n_elem) {
-            cpp4r::stop("Index out of bounds: max_idx=%u >= beta0.n_elem=%u",
+            python::raise_error("Index out of bounds: max_idx=%u >= beta0.n_elem=%u",
                         (unsigned)max_idx, (unsigned)beta0.n_elem);
           }
           if (idx.n_elem != beta_upd_reduced.n_elem) {
-            cpp4r::stop(
+            python::raise_error(
                 "Size mismatch: idx.n_elem=%u != beta_upd_reduced.n_elem=%u",
                 (unsigned)idx.n_elem, (unsigned)beta_upd_reduced.n_elem);
           }
@@ -1032,7 +1032,7 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
     const uvec irls_sep_obs = find(mu_sep_mask);
     if (irls_sep_obs.n_elem > 0) {
 #ifdef CAPYBARA_DEBUG
-      cpp4r::message("IRLS detected %u mu-based separated observations\n",
+      python::message("IRLS detected %u mu-based separated observations\n",
                      (unsigned)irls_sep_obs.n_elem);
 #endif
       // Subset data and recursively fit without separated observations
@@ -1065,14 +1065,14 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
   }
 
 #ifdef CAPYBARA_DEBUG
-  cpp4r::message("/// End GLM iterations...\n");
+  python::message("/// End GLM iterations...\n");
   auto tglmiter1 = std::chrono::high_resolution_clock::now();
   std::chrono::duration<double> glmiter_duration = tglmiter1 - tglmiter0;
   double mem_after_glm = get_memory_usage_mb();
   std::ostringstream glmiter_msg;
   glmiter_msg << "GLM iteration time: " << glmiter_duration.count()
               << " seconds. Memory: " << mem_after_glm << " MB\n";
-  cpp4r::message(glmiter_msg.str());
+  python::message(glmiter_msg.str());
 #endif
 
   if (conv) {
@@ -1133,7 +1133,7 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
     std::ostringstream msg_tfe;
     msg_tfe << "Fixed effects recovery time: " << tfe_duration.count()
             << " seconds. Memory: " << mem_after_fe << " MB\n";
-    cpp4r::message(msg_tfe.str());
+    python::message(msg_tfe.str());
 #endif
 
     // Covariance matrix
