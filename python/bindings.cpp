@@ -50,6 +50,7 @@ inline void check_user_interrupt() {
 #include "modules/06_06_fit_sums.h"
 #include "modules/07_lm.h"
 #include "modules/08_glm.h"
+#include "modules/09_negbin.h"
 
 using Vector = nb::ndarray<nb::numpy, const double, nb::ndim<1>, nb::c_contig>;
 using Matrix = nb::ndarray<nb::numpy, const double, nb::ndim<2>, nb::f_contig>;
@@ -125,7 +126,8 @@ static nb::dict fit(Matrix x_in, Vector y_in, Vector w_in, Vector offset_in,
                     const std::vector<Codes> &cluster_codes,
                     const std::string &vcov_type, const std::string &family,
                     bool intercept, double dev_tol, double center_tol,
-                    size_t iter_max, bool check_separation, bool keep_tx) {
+                    size_t iter_max, bool check_separation, bool keep_tx,
+                    double init_theta) {
   const size_t n = y_in.shape(0);
   mat X(x_in.data(), n, x_in.shape(1));
   vec y(y_in.data(), n);
@@ -182,6 +184,42 @@ static nb::dict fit(Matrix x_in, Vector y_in, Vector w_in, Vector offset_in,
     out["r_squared"] = result.r_squared;
     out["adj_r_squared"] = result.adj_r_squared;
     out["fixed_effects"] = fixed_effects(result.fixed_effects);
+  } else if (family == "negative_binomial") {
+    auto result = capybara::fenegbin_fit(
+        X, y, w, fe, p, offset, init_theta, nullptr, !intercept, intercept);
+    if (!result.conv) {
+      result.coef_table.cols(1, 3).fill(datum::nan);
+      result.vcov.fill(datum::nan);
+    }
+    if (result.coef_status.n_elem == result.coef_table.n_rows) {
+      for (uword i = 0; i < result.coef_status.n_elem; ++i) {
+        if (result.coef_status(i) == 0)
+          result.coef_table.row(i).fill(datum::nan);
+      }
+      if (result.vcov.n_rows != result.coef_table.n_rows) {
+        uvec keep = find(result.coef_status != 0);
+        mat expanded(result.coef_table.n_rows, result.coef_table.n_rows,
+                     fill::value(datum::nan));
+        if (keep.n_elem == result.vcov.n_rows && keep.n_elem > 0)
+          expanded.submat(keep, keep) = result.vcov;
+        result.vcov = std::move(expanded);
+      }
+    }
+    out["coef_table"] = array(result.coef_table);
+    out["vcov"] = array(result.vcov);
+    out["fitted_values"] = array(result.fitted_values);
+    out["eta"] = array(result.eta);
+    out["converged"] = result.conv;
+    out["iterations"] = result.iter + 1;
+    out["deviance"] = result.deviance;
+    out["null_deviance"] = result.null_deviance;
+    out["fixed_effects"] = fixed_effects(result.fixed_effects);
+    out["theta"] = result.theta;
+    out["outer_iterations"] = result.iter_outer;
+    out["outer_converged"] = result.conv_outer;
+    std::vector<size_t> separated(result.separated_obs.begin(),
+                                  result.separated_obs.end());
+    out["separated"] = nb::cast(separated);
   } else {
     vec beta(X.n_cols, fill::zeros), eta;
     auto result = capybara::feglm_fit(

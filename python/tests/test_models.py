@@ -4,7 +4,7 @@ import pytest
 from scipy import stats
 
 from capybara import (feglm, felm, fepoisson, fepoisson_asymmetric,
-                      fepoisson_wild_bootstrap)
+                      fenegbin, fepoisson_wild_bootstrap)
 
 
 def test_weighted_felm_against_dummy_variable_regression():
@@ -41,6 +41,41 @@ def test_poisson_offset_and_feglm_equivalence():
     np.testing.assert_allclose(fit.fitted_values, y, atol=1e-5)
     np.testing.assert_allclose(fit.coefficients, glm.coefficients)
     assert fit.converged
+
+
+def test_negative_binomial_fit_reports_dispersion_and_predicts():
+    rng = np.random.default_rng(814)
+    n = 600
+    x = rng.normal(size=n)
+    group = np.arange(n) % 6
+    mean = np.exp(0.35 + 0.3 * x + group / 10)
+    theta = 2.5
+    y = rng.negative_binomial(theta, theta / (theta + mean))
+    data = pd.DataFrame({"y": y, "x": x, "group": group})
+
+    fit = fenegbin("y ~ x | group", data)
+
+    assert fit.converged and fit.outer_converged
+    assert fit.outer_iterations > 0
+    assert fit.theta > 0
+    np.testing.assert_allclose(fit.coefficients["x"], 0.3, atol=0.15)
+    np.testing.assert_allclose(fit.predict(data), fit.fitted_values, atol=1e-5)
+    np.testing.assert_allclose(np.exp(fit.predict(data, type="link")),
+                               fit.fitted_values, atol=1e-5)
+
+
+def test_negative_binomial_input_validation():
+    data = pd.DataFrame({"x": [0., 1., 2.], "y": [1., 2., 3.]})
+    for theta in (0, -1, np.nan, [1]):
+        with pytest.raises(ValueError, match="init_theta"):
+            fenegbin("y ~ x", data, init_theta=theta)
+    with pytest.raises(ValueError, match="only the 'log' link"):
+        fenegbin("y ~ x", data, link="identity")
+    with pytest.raises(ValueError, match="does not support offsets"):
+        fenegbin("y ~ x", data, offset=[0., 0., 0.])
+    data.loc[0, "y"] = -1
+    with pytest.raises(ValueError, match="non-negative"):
+        fenegbin("y ~ x", data)
 
 
 def test_asymmetric_poisson_symmetric_expectile_matches_standard_fit():

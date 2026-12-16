@@ -26,6 +26,9 @@ class ModelResult:
     iterations: int | None = None
     deviance: float | None = None
     null_deviance: float | None = None
+    theta: float | None = None
+    outer_iterations: int | None = None
+    outer_converged: bool | None = None
     df_residual: float | None = None
     r_squared: float | None = None
     adj_r_squared: float | None = None
@@ -84,7 +87,7 @@ class ModelResult:
             if offset is None and not isinstance(offset_spec, str):
                 raise ValueError("supply offset for newdata when the fit used an array offset")
             values += _vector(offset_spec, newdata, "offset", 0.0)[rows]
-        if type == "response" and self.family == "poisson":
+        if type == "response" and self.family in ("poisson", "negative_binomial"):
             values = np.exp(values)
         result = np.full(len(newdata), np.nan)
         result[rows] = values
@@ -135,7 +138,7 @@ def _vector(value, data, name, default):
 
 
 def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
-         iter_max, check_separation, keep_tx=False):
+         iter_max, check_separation, keep_tx=False, init_theta=0.0):
     if not isinstance(data, pd.DataFrame) or data.empty:
         raise ValueError("data must be a non-empty pandas DataFrame")
     if not data.columns.is_unique:
@@ -206,6 +209,8 @@ def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
         raise ValueError("weights must be non-negative with at least one positive value")
     if family == "poisson" and (y_values < 0).any():
         raise ValueError("Poisson responses must be non-negative")
+    if family == "negative_binomial" and (y_values < 0).any():
+        raise ValueError("negative binomial responses must be non-negative")
     fe_levels = {}
     codes = []
     for name in fe_names:
@@ -227,7 +232,7 @@ def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
     intercept = "Intercept" in x.columns
     result = _core.fit(x_values, np.ascontiguousarray(y_values), w, off, codes,
                        cluster_codes, vcov, family, intercept, dev_tol, center_tol, iter_max,
-                       check_separation, keep_tx)
+                       check_separation, keep_tx, init_theta)
     names = x.columns
     labels = ["estimate", "std_error", "statistic", "p_value"]
     table = pd.DataFrame(result["coef_table"], index=names, columns=labels)
@@ -247,6 +252,9 @@ def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
         )
     if not result["converged"]:
         warnings.warn("model did not converge", RuntimeWarning, stacklevel=3)
+    if result.get("outer_converged") is False:
+        warnings.warn("negative binomial algorithm did not converge",
+                      RuntimeWarning, stacklevel=3)
     effects = {name: pd.Series(values, index=fe_levels[name], name=name)
                for name, values in zip(fe_names, result["fixed_effects"])}
     return ModelResult(
@@ -260,6 +268,8 @@ def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
         eta=pd.Series(result["eta"], index=index, name="eta") if "eta" in result else None,
         iterations=result.get("iterations"), deviance=result.get("deviance"),
         null_deviance=result.get("null_deviance"),
+        theta=result.get("theta"), outer_iterations=result.get("outer_iterations"),
+        outer_converged=result.get("outer_converged"),
         df_residual=result.get("df_residual"), r_squared=result.get("r_squared"),
         adj_r_squared=result.get("adj_r_squared"), fixed_effects=effects,
         vcov_type=vcov, _design_info=design_info, _offset_spec=offset,
@@ -285,6 +295,35 @@ def feglm(formula, data, family="gaussian", weights=None, offset=None, vcov=None
 def fepoisson(formula, data, weights=None, offset=None, **kwargs):
     """Fit a Poisson GLM with optional fixed effects."""
     return feglm(formula, data, "poisson", weights, offset, **kwargs)
+
+
+def fenegbin(formula, data, weights=None, offset=None, vcov=None, *,
+             init_theta=None, link="log", dev_tol=1e-6, center_tol=1e-6,
+             iter_max=50, check_separation=True):
+    """Fit a negative binomial GLM with optional high-dimensional fixed effects.
+
+    The Python backend currently implements the log link and does not apply
+    offsets. ``init_theta=None`` estimates dispersion from the initial Poisson fit.
+    """
+    if link not in ("log", "identity", "sqrt"):
+        raise ValueError("link must be 'log', 'identity', or 'sqrt'")
+    if link != "log":
+        raise ValueError("the Python negative binomial backend supports only the 'log' link")
+    if offset is not None:
+        raise ValueError("the Python negative binomial backend does not support offsets")
+    if init_theta is None:
+        theta = 0.0
+    elif (isinstance(init_theta, (bool, np.bool_))
+          or not isinstance(init_theta, (int, float, np.number))
+          or not np.isrealobj(init_theta) or not np.isfinite(init_theta)
+          or init_theta <= 0):
+        raise ValueError("init_theta must be a positive scalar")
+    else:
+        theta = float(init_theta)
+    fit = _fit(formula, data, "negative_binomial", weights, offset, vcov,
+               dev_tol, center_tol, iter_max, check_separation,
+               init_theta=theta)
+    return fit
 
 
 def fepoisson_wild_bootstrap(formula, data, cluster=None, B=999, level=0.95,

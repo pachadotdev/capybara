@@ -29,6 +29,7 @@ cases <- list(
   gaussian_weight = list("feglm", "ltrade ~ ldist | ctry1", "weight"),
   gaussian_collinear = list("feglm", "ltrade ~ ldist + ldist2 | ctry1"),
   poisson = list("fepoisson", "trade ~ ldist | ctry1 + ctry2 + year"),
+  negative_binomial = list("fenegbin", "trade ~ ldist | ctry1 + year"),
   poisson_subset = list("fepoisson", "trade ~ ldist | ctry1"),
   poisson_weight_offset = list("fepoisson", "trade ~ ldist | ctry1",
                                "weight", TRUE),
@@ -42,6 +43,7 @@ cases <- list(
 result <- list()
 asym_fits <- list()
 add <- function(case, field, value) {
+  if (!length(value)) stop(sprintf("No values for %s/%s", case, field))
   result[[length(result) + 1L]] <<- data.frame(
     case = case, field = field, i = seq_along(value),
     value = as.numeric(value))
@@ -79,7 +81,16 @@ for (case in names(cases)) {
     v[keep, keep] <- covariance
   }
   add(case, "vcov", v)
-  add(case, "confint", confint(fit))
+  ci <- if (spec[[1]] == "fenegbin") {
+    critical <- qnorm(0.975)
+    cbind(fit$coef_table[, "Estimate"] -
+            critical * fit$coef_table[, "Std. Error"],
+          fit$coef_table[, "Estimate"] +
+            critical * fit$coef_table[, "Std. Error"])
+  } else {
+    confint(fit)
+  }
+  add(case, "confint", ci)
   add(case, "fitted", fit$fitted_values)
   add(case, "predict", predict(fit, newdata = d[1:12, ]))
   if (spec[[1]] != "felm") {
@@ -88,6 +99,11 @@ for (case in names(cases)) {
     add(case, "deviance", fit$deviance)
     add(case, "null_deviance", fit$null_deviance)
     add(case, "iterations", fit$iter)
+    if (spec[[1]] == "fenegbin") {
+      add(case, "theta", fit$theta)
+      add(case, "outer_iterations", fit$iter.outer)
+      add(case, "outer_converged", fit$conv_outer)
+    }
   } else {
     add(case, "r_squared", fit$r_squared)
     add(case, "adj_r_squared", fit$adj_r_squared)

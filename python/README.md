@@ -14,9 +14,15 @@ when finished; later, reactivate it with `source .venv/bin/activate`.
 This avoids modifying an externally managed system Python.
 
 Building requires a C++20 compiler, CMake, BLAS and LAPACK development libraries. The
-Python package uses nanobind to call a copy of the numerical headers in
-`src/modules`; it does not require R. The copy in `python/modules` must be
-kept in sync with `src/modules`.
+Python uses nanobind to call the C++ functions.
+
+Model formulas must be like:
+```
+response ~ slopes | fixed effects | clusters
+```
+Without fixed effects, intercept is retained; with fixed
+effects it is absorbed. Complete cases are used, including for weights and
+offsets.
 
 ```python
 import pandas
@@ -27,19 +33,29 @@ rose2004 = pandas.read_csv("datasets/rose2004.csv")
 rose2004["trade"] = numpy.exp(rose2004["ltrade"])
 
 fit1 = capybara.felm("ltrade ~ ldist + border | ctry1 + ctry2", rose2004)
+
 fit2 = capybara.fepoisson("trade ~ ldist + border | ctry1 + ctry2", rose2004)
+
 fit3 = capybara.fepoisson_asymmetric(
     "trade ~ ldist + border | ctry1 + ctry2", rose2004, expectile=0.1
 )
 
+fit4 = capybara.fenegbin("trade ~ ldist + border | ctry1 + ctry2", rose2004)
+
 print(fit1.coefficients)
 print(fit2.coefficients)
+print(fit4.theta)
 
 print(fit1.summary())
 print(fit1.confint())
 
 print(fit2.predict(rose2004, type="response"))
 ```
+
+`feglm` currently supports Gaussian and Poisson families; `fenegbin` fits
+negative-binomial models with the log link and estimates `theta` unless
+`init_theta` is provided. The current negative-binomial C++ backend does not
+apply offsets, so the Python wrapper rejects them.
 
 For wild score bootstrap inference, fit the Poisson model once and specify
 bootstrap clusters as a column name or a row-aligned vector:
@@ -70,16 +86,12 @@ returns the standard Poisson fit. `expectile_tol`, `expectile_iter_max`, and
 provides `appml_weights`, `outer_converged`, `outer_iterations`,
 `objective_function`, and `negative_residuals_share`.
 
-`feglm` currently supports Gaussian and Poisson families. Formulas use Patsy
-syntax on the left of `|`, with fixed-effect column names separated by `+` on
-the right. Without fixed effects Patsy's intercept is retained; with fixed
-effects it is absorbed. Complete cases are used, including for weights and
-offsets. Weights and offsets can be column names or row-aligned arrays.
+Weights and offsets can be column names or row-aligned arrays.
+
 Fitted values retain the original pandas index; separated observations have
 missing fitted values and are listed in `result.separated`.
 
-The third formula part specifies clusters, for example
-`"response ~ slopes | fixed effects | clusters"`. The `vcov` argument accepts `"iid"`, `"hetero"`,
+The `vcov` argument accepts `"iid"`, `"hetero"`,
 `"cluster"`, `"m-estimator"`, and `"dyadic"` (two entity columns).
 To match current R behavior, a cluster in the formula is still used with
 `vcov="iid"`; remove the cluster part for IID inference.

@@ -26,6 +26,7 @@ cases = {
     "gaussian_weight": (cb.feglm, "ltrade ~ ldist | ctry1", {"weights": "weight"}),
     "gaussian_collinear": (cb.feglm, "ltrade ~ ldist + ldist2 | ctry1", {}),
     "poisson": (cb.fepoisson, "trade ~ ldist | ctry1 + ctry2 + year", {}),
+    "negative_binomial": (cb.fenegbin, "trade ~ ldist | ctry1 + year", {}),
     "poisson_subset": (cb.fepoisson, "trade ~ ldist | ctry1", {}),
     "poisson_weight_offset": (cb.fepoisson, "trade ~ ldist | ctry1",
                               {"weights": "weight", "offset": "off"}),
@@ -85,6 +86,11 @@ def main(data_path, output_path, reference_path=None, weights_path=None):
             add(case, "predict_link", fit.predict(data.iloc[:12], type="link"))
             for name in ("deviance", "null_deviance", "iterations"):
                 add(case, name, [getattr(fit, name)])
+            if fit.family == "negative_binomial":
+                for name in ("theta", "outer_iterations", "outer_converged"):
+                    value = getattr(fit, name)
+                    add(case, name, [int(value) if isinstance(value, (bool, np.bool_))
+                                    else value])
         for name, effect in fit.fixed_effects.items():
             add(case, f"fe_{name}", effect.sort_index(key=lambda x: x.map(str)))
 
