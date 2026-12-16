@@ -87,8 +87,8 @@ class ModelResult:
             if offset is None and not isinstance(offset_spec, str):
                 raise ValueError("supply offset for newdata when the fit used an array offset")
             values += _vector(offset_spec, newdata, "offset", 0.0)[rows]
-        if type == "response" and self.family in ("poisson", "negative_binomial"):
-            values = np.exp(values)
+        if type == "response":
+            values = _core.inverse_link(np.ascontiguousarray(values), self.family)
         result = np.full(len(newdata), np.nan)
         result[rows] = values
         return pd.Series(result, index=newdata.index, name="prediction")
@@ -211,6 +211,10 @@ def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
         raise ValueError("Poisson responses must be non-negative")
     if family == "negative_binomial" and (y_values < 0).any():
         raise ValueError("negative binomial responses must be non-negative")
+    if family in ("binomial", "probit") and ((y_values < 0) | (y_values > 1)).any():
+        raise ValueError("binomial and probit responses must be between 0 and 1")
+    if family in ("gamma", "inverse_gaussian") and (y_values <= 0).any():
+        raise ValueError("gamma and inverse Gaussian responses must be positive")
     fe_levels = {}
     codes = []
     for name in fe_names:
@@ -230,9 +234,14 @@ def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
             code, _ = pd.factorize(frame.loc[rows, cluster_names[0]], sort=False)
             cluster_codes = [np.ascontiguousarray(code, dtype=np.int64)]
     intercept = "Intercept" in x.columns
-    result = _core.fit(x_values, np.ascontiguousarray(y_values), w, off, codes,
-                       cluster_codes, vcov, family, intercept, dev_tol, center_tol, iter_max,
-                       check_separation, keep_tx, init_theta)
+    try:
+        result = _core.fit(x_values, np.ascontiguousarray(y_values), w, off, codes,
+                           cluster_codes, vcov, family, intercept, dev_tol,
+                           center_tol, iter_max, check_separation, keep_tx, init_theta)
+    except RuntimeError as exc:
+        if "All observations are separated" in str(exc):
+            raise ValueError("all observations are separated") from exc
+        raise
     names = x.columns
     labels = ["estimate", "std_error", "statistic", "p_value"]
     table = pd.DataFrame(result["coef_table"], index=names, columns=labels)
@@ -285,9 +294,14 @@ def felm(formula, data, weights=None, vcov=None, *, center_tol=1e-6):
 
 def feglm(formula, data, family="gaussian", weights=None, offset=None, vcov=None, *,
           dev_tol=1e-6, center_tol=1e-6, iter_max=50, check_separation=True):
-    """Fit a Gaussian or Poisson GLM with optional fixed effects."""
-    if family not in ("gaussian", "poisson"):
-        raise ValueError("family must be 'gaussian' or 'poisson'")
+    """Fit a GLM with optional fixed effects and a family-specific default link."""
+    families = ("gaussian", "poisson", "binomial", "probit", "tobit",
+                "gamma", "inverse_gaussian")
+    if not isinstance(family, str):
+        raise ValueError(f"family must be one of {families}")
+    family = family.lower().replace(".", "_")
+    if family not in families:
+        raise ValueError(f"family must be one of {families}")
     return _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
                 iter_max, check_separation)
 

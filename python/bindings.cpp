@@ -30,6 +30,15 @@ inline void message(const std::string &text) {
 }
 }
 
+namespace cpp4r {
+template <typename... Args>
+[[noreturn]] void stop(const char *format, Args... args) {
+  python::raise_error(format, args...);
+}
+using python::message;
+}
+using cpp4r::stop;
+
 inline void check_user_interrupt() {
   if (PyErr_CheckSignals() != 0)
     throw nb::python_error();
@@ -228,9 +237,11 @@ static nb::dict fit(Matrix x_in, Vector y_in, Vector w_in, Vector offset_in,
     out["separated"] = nb::cast(separated);
   } else {
     vec beta(X.n_cols, fill::zeros), eta;
+    const auto family_type = capybara::get_family_type(family);
+    if (family_type == capybara::UNKNOWN || family_type == capybara::NEG_BIN)
+      python::raise_error("Unknown GLM family: %s", family.c_str());
     auto result = capybara::feglm_fit(
-        beta, eta, y, X, w, 0.0,
-        family == "poisson" ? capybara::POISSON : capybara::GAUSSIAN,
+        beta, eta, y, X, w, 0.0, family_type,
         fe, p, nullptr, cluster_ptr, &offset, false, entity1_ptr, entity2_ptr, false,
         !intercept, intercept);
     if (!result.conv) {
@@ -271,6 +282,17 @@ static nb::dict fit(Matrix x_in, Vector y_in, Vector w_in, Vector offset_in,
   return out;
 }
 
+static nb::object inverse_link(Vector eta_in, const std::string &family) {
+  const auto family_type = family == "linear"
+                               ? capybara::GAUSSIAN
+                               : capybara::get_family_type(family);
+  if (family_type == capybara::UNKNOWN)
+    python::raise_error("Unknown GLM family: %s", family.c_str());
+  const vec eta(eta_in.data(), eta_in.shape(0));
+  return array(capybara::link_inv(eta, family_type));
+}
+
 NB_MODULE(_core, m) {
   m.def("fit", &fit);
+  m.def("inverse_link", &inverse_link);
 }

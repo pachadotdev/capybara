@@ -121,13 +121,16 @@ inline vec link_inv(const vec &eta, const Family family_type) {
     break;
   case BINOMIAL:
     for (uword i = 0; i < n; ++i) {
-      mu_ptr[i] = 1.0 / (1.0 + std::exp(-eta_ptr[i]));
+      const double e = std::exp(-std::abs(eta_ptr[i]));
+      const double p = eta_ptr[i] >= 0.0 ? 1.0 / (1.0 + e) : e / (1.0 + e);
+      mu_ptr[i] = std::clamp(p, datum::eps, 1.0 - datum::eps);
     }
     break;
   case PROBIT:
     for (uword i = 0; i < n; ++i) {
       // Phi(eta) using erfc for numerical stability
-      mu_ptr[i] = 0.5 * std::erfc(-eta_ptr[i] * M_SQRT1_2);
+      mu_ptr[i] = std::clamp(0.5 * std::erfc(-eta_ptr[i] * M_SQRT1_2),
+                             datum::eps, 1.0 - datum::eps);
     }
     break;
   case GAMMA:
@@ -159,7 +162,6 @@ inline bool valid_eta(const vec &eta, const Family family_type) {
   case NEG_BIN:
     return true;
   case GAMMA:
-    return !any(eta == 0.0);
   case INV_GAUSSIAN:
     return eta.min() > 0.0;
   default:
@@ -175,11 +177,11 @@ inline bool valid_mu(const vec &mu, const Family family_type) {
   switch (family_type) {
   case GAUSSIAN:
   case TOBIT:
-  case INV_GAUSSIAN:
     return true;
   case POISSON:
   case NEG_BIN:
   case GAMMA:
+  case INV_GAUSSIAN:
     return mu.min() > 0.0;
   case BINOMIAL:
   case PROBIT:

@@ -45,6 +45,13 @@ inline void mu_gaussian(vec &mu, const vec &eta) { mu = eta; }
 
 inline void mu_poisson(vec &mu, const vec &eta) { mu = exp(eta); }
 
+inline void mu_binomial(vec &mu, const vec &eta) { mu = link_inv(eta, BINOMIAL); }
+inline void mu_probit(vec &mu, const vec &eta) { mu = link_inv(eta, PROBIT); }
+inline void mu_gamma(vec &mu, const vec &eta) { mu = link_inv(eta, GAMMA); }
+inline void mu_inv_gaussian(vec &mu, const vec &eta) {
+  mu = link_inv(eta, INV_GAUSSIAN);
+}
+
 // Working weights and working residuals (nu) - vectorized
 inline void ww_nu_gaussian(vec &w_working, vec &nu, const vec &w, const vec &mu,
                            const vec &y, const vec &, double) {
@@ -64,29 +71,74 @@ inline void ww_nu_negbin(vec &w_working, vec &nu, const vec &w, const vec &mu,
   nu = (y - mu) / mu;
 }
 
+inline void ww_nu_binomial(vec &w_working, vec &nu, const vec &w, const vec &mu,
+                           const vec &y, const vec &, double) {
+  const vec derivative = mu % (1.0 - mu);
+  w_working = w % derivative;
+  nu = (y - mu) / derivative;
+}
+
+inline void ww_nu_probit(vec &w_working, vec &nu, const vec &w, const vec &mu,
+                         const vec &y, const vec &eta, double) {
+  vec derivative = exp(-0.5 * square(eta)) / std::sqrt(2.0 * datum::pi);
+  derivative.transform([](double x) { return std::max(x, datum::eps); });
+  w_working = w % square(derivative) / (mu % (1.0 - mu));
+  nu = (y - mu) / derivative;
+}
+
+inline void ww_nu_gamma(vec &w_working, vec &nu, const vec &w, const vec &mu,
+                        const vec &y, const vec &, double) {
+  w_working = w % square(mu);
+  nu = (mu - y) / square(mu);
+}
+
+inline void ww_nu_inv_gaussian(vec &w_working, vec &nu, const vec &w,
+                               const vec &mu, const vec &y, const vec &, double) {
+  w_working = 0.25 * w % (mu % mu % mu);
+  nu = 2.0 * (mu - y) / (mu % mu % mu);
+}
+
 // Get function pointers for a family (called once, not in loop)
 inline MuFromEta get_mu_fn(Family family_type) {
   switch (family_type) {
   case GAUSSIAN:
+  case TOBIT:
     return mu_gaussian;
   case POISSON:
   case NEG_BIN:
     return mu_poisson;
+  case BINOMIAL:
+    return mu_binomial;
+  case PROBIT:
+    return mu_probit;
+  case GAMMA:
+    return mu_gamma;
+  case INV_GAUSSIAN:
+    return mu_inv_gaussian;
   default:
-    return mu_gaussian;
+    cpp4r::stop("Unknown family");
   }
 }
 
 inline WorkingWtsNu get_ww_nu_fn(Family family_type) {
   switch (family_type) {
   case GAUSSIAN:
+  case TOBIT:
     return ww_nu_gaussian;
   case POISSON:
     return ww_nu_poisson;
   case NEG_BIN:
     return ww_nu_negbin;
+  case BINOMIAL:
+    return ww_nu_binomial;
+  case PROBIT:
+    return ww_nu_probit;
+  case GAMMA:
+    return ww_nu_gamma;
+  case INV_GAUSSIAN:
+    return ww_nu_inv_gaussian;
   default:
-    return ww_nu_gaussian;
+    cpp4r::stop("Unknown family");
   }
 }
 
@@ -677,6 +729,8 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
 #endif
 
   const uword p_working = X.n_cols;
+  const bool extended_family = family_type == BINOMIAL || family_type == PROBIT ||
+                               family_type == GAMMA || family_type == INV_GAUSSIAN;
 
   // Initialize eta from y if empty (when no eta_start was provided)
   if (eta.n_elem == 0) {
@@ -696,6 +750,16 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
       eta.fill(y_mean);
       break;
     }
+    case BINOMIAL:
+    case PROBIT:
+      eta.zeros();
+      break;
+    case GAMMA:
+      eta.fill(1.0 / mean(y));
+      break;
+    case INV_GAUSSIAN:
+      eta.fill(1.0 / std::pow(mean(y), 2));
+      break;
     case GAUSSIAN:
     default:
       // For gaussian, eta = y mean
@@ -705,6 +769,10 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
     // Add offset if present
     if (has_offset) {
       eta += offset_vec;
+      if ((family_type == GAMMA || family_type == INV_GAUSSIAN) &&
+          eta.min() <= 0.0) {
+        eta += 1.0 - eta.min();
+      }
     }
   }
 
@@ -721,7 +789,15 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
 
   // Deviance computations
   double dev = dev_resids(y, mu, theta, w, family_type);
-  const double null_dev = null_deviance(y, theta, w, family_type);
+  double null_dev;
+  if (extended_family) {
+    double null_mean = dot(w, y) / accu(w);
+    if (family_type == BINOMIAL || family_type == PROBIT)
+      null_mean = std::clamp(null_mean, datum::eps, 1.0 - datum::eps);
+    null_dev = dev_resids_(y, null_mean, theta, w, family_type);
+  } else {
+    null_dev = null_deviance(y, theta, w, family_type);
+  }
 
   double dev0;
   bool conv = false;
@@ -909,7 +985,9 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
 
       dev_crit = std::isfinite(dev);
       val_crit = valid_eta(eta, family_type) && valid_mu(mu, family_type);
-      imp_crit = (dev_ratio_inner <= -params.dev_tol);
+      imp_crit = extended_family
+                     ? dev <= dev0 + 1e-12 * (1.0 + std::abs(dev0))
+                     : dev_ratio_inner <= -params.dev_tol;
 
       if (dev_crit && val_crit && imp_crit) {
         break;
@@ -990,6 +1068,8 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
       const double beta_norm = std::sqrt(dot(beta, beta));
       conv_change = std::sqrt(dot(beta - beta0, beta - beta0)) /
                     std::max(beta_norm, datum::eps);
+      if (extended_family)
+        conv_change = std::max(conv_change, eta_change);
     } else {
       conv_change = eta_change;
     }
@@ -1076,6 +1156,8 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
 #endif
 
   if (conv) {
+    if (extended_family)
+      ww_nu_(w_working, nu, w, mu, y, eta, theta);
     // Fast path for negbin outer loop: only return beta, eta, mu, and
     // convergence status.  Skip Hessian, FE recovery, vcov, SE/z/p.
     // The final converged call from fenegbin_fit will use
@@ -1136,30 +1218,37 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
     cpp4r::message(msg_tfe.str());
 #endif
 
+    vec score_y = y;
+    vec score_mu = mu;
+    if (extended_family) {
+      score_y = w_working % nu;
+      score_mu.zeros();
+    }
+
     // Covariance matrix
     if (params.vcov_type == "hetero") {
       // HC0: heteroskedastic-robust, no clustering needed
-      const vec resid = y - mu;
+      const vec resid = score_y - score_mu;
       result.vcov = sandwich_vcov_hetero_(MX, resid, H);
     } else if (params.vcov_type == "two-way" && entity1_groups != nullptr &&
                entity2_groups != nullptr) {
       // Two-way cluster (Cameron, Gelbach & Miller 2011): V1 + V2 - V12
       result.vcov =
-          sandwich_vcov_twoway_(MX, y, mu, H, *entity1_groups, *entity2_groups);
+          sandwich_vcov_twoway_(MX, score_y, score_mu, H, *entity1_groups, *entity2_groups);
     } else if (params.vcov_type == "m-estimator-dyadic" &&
                entity1_groups != nullptr && entity2_groups != nullptr) {
       // Dyadic-robust (Cameron & Miller 2014): uses memory-efficient overload
       // that computes scores on-the-fly without N*P allocation
-      const vec resid = y - mu;
+      const vec resid = score_y - score_mu;
       result.vcov = sandwich_vcov_mestimator_dyadic_(
           H, MX, resid, *entity1_groups, *entity2_groups);
     } else if (cluster_groups != nullptr && cluster_groups->n_elem > 0) {
       if (params.vcov_type == "m-estimator") {
         // Memory-efficient: computes scores on-the-fly
-        const vec resid = y - mu;
+        const vec resid = score_y - score_mu;
         result.vcov = sandwich_vcov_mestimator_(H, MX, resid, *cluster_groups);
       } else {
-        result.vcov = sandwich_vcov_(MX, y, mu, H, *cluster_groups);
+        result.vcov = sandwich_vcov_(MX, score_y, score_mu, H, *cluster_groups);
       }
     } else {
       mat H_inv;
@@ -1256,15 +1345,32 @@ inline void offset_ww_yadj_poisson(vec &w_working, vec &yadj, const vec &w,
   yadj = (y - mu) / mu + eta - offset;
 }
 
+template <WorkingWtsNu working>
+inline void offset_ww_yadj_family(vec &w_working, vec &yadj, const vec &w,
+                                  const vec &mu, const vec &y, const vec &eta,
+                                  const vec &offset) {
+  working(w_working, yadj, w, mu, y, eta, 0.0);
+  yadj += eta - offset;
+}
+
 inline OffsetWwYadj get_offset_ww_yadj_fn(Family family_type) {
   switch (family_type) {
   case GAUSSIAN:
+  case TOBIT:
     return offset_ww_yadj_gaussian;
   case POISSON:
   case NEG_BIN:
     return offset_ww_yadj_poisson;
+  case BINOMIAL:
+    return offset_ww_yadj_family<ww_nu_binomial>;
+  case PROBIT:
+    return offset_ww_yadj_family<ww_nu_probit>;
+  case GAMMA:
+    return offset_ww_yadj_family<ww_nu_gamma>;
+  case INV_GAUSSIAN:
+    return offset_ww_yadj_family<ww_nu_inv_gaussian>;
   default:
-    return offset_ww_yadj_gaussian;
+    cpp4r::stop("Unknown family");
   }
 }
 
@@ -1332,7 +1438,10 @@ vec feglm_offset_fit(vec &eta, const vec &y, const vec &offset, const vec &w,
 
       dev_crit = std::isfinite(dev);
       val_crit = valid_eta(eta, family_type) && valid_mu(mu, family_type);
-      imp_crit = (dev_ratio_inner <= -params.dev_tol);
+      imp_crit = (family_type == BINOMIAL || family_type == PROBIT ||
+                  family_type == GAMMA || family_type == INV_GAUSSIAN)
+                     ? dev <= dev0 + 1e-12 * (1.0 + std::abs(dev0))
+                     : dev_ratio_inner <= -params.dev_tol;
 
       if (dev_crit && val_crit && imp_crit) {
         break;

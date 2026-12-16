@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.10", "nanobind>=2.0"]
+requires = ["scikit-build-core>=1.2", "nanobind>=2.0"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -16,3 +16,4 @@ test = ["pytest>=7"]
 wheel.packages = ["src/capybara"]
 sdist.include = ["armadillo/**", "modules/*.h", "armadillo.hpp", "bindings.cpp", "CMakeLists.txt"]
 sdist.exclude = ["**/__pycache__/**", "**/.pytest_cache/**", "**/*.pyc"]
+sdist.resolve-symlinks = "external"

@@ -128,6 +128,153 @@ def test_no_fixed_effect_intercept_and_gaussian():
                                [np.dot(x, data.y) / np.dot(x, x)])
 
 
+@pytest.mark.parametrize("family", ["binomial", "probit", "gamma", "inverse_gaussian"])
+@pytest.mark.parametrize("fixed_effects", [False, True])
+def test_additional_families_against_glm_score(family, fixed_effects):
+    from scipy import optimize, special
+
+    rng = np.random.default_rng(814)
+    n = 400
+    x = rng.normal(size=n)
+    group = np.arange(n) % 4
+    weights = rng.uniform(.5, 2, n)
+    offset = rng.uniform(-.05, .05, n)
+    eta = (.5 if family in ("gamma", "inverse_gaussian") else .1) + .08*x + group*.03 + offset
+    if family == "binomial":
+        y = rng.binomial(1, special.expit(eta))
+    elif family == "probit":
+        y = rng.binomial(1, special.ndtr(eta))
+    elif family == "gamma":
+        y = rng.gamma(5, 1 / eta / 5)
+    else:
+        y = rng.wald(1 / np.sqrt(eta), 10)
+    data = pd.DataFrame(dict(x=x, y=y, group=group, weights=weights, offset=offset))
+    formula = "y ~ x | group" if fixed_effects else "y ~ x"
+    fit = feglm(formula, data, family=family, weights="weights", offset="offset",
+                vcov="hetero", dev_tol=1e-10, center_tol=1e-10)
+    design = (np.column_stack((x, pd.get_dummies(group, dtype=float)))
+              if fixed_effects else np.column_stack((np.ones(n), x)))
+
+    def quantities(beta):
+        linear = design @ beta + offset
+        if family == "binomial":
+            mu = special.expit(linear)
+            variance = derivative = mu * (1 - mu)
+        elif family == "probit":
+            mu = special.ndtr(linear)
+            variance, derivative = mu * (1 - mu), stats.norm.pdf(linear)
+        elif family == "gamma":
+            mu = 1 / linear
+            variance, derivative = mu**2, -(mu**2)
+        else:
+            mu = 1 / np.sqrt(linear)
+            variance, derivative = mu**3, -.5 * mu**3
+        return mu, variance, derivative
+
+    def score(beta):
+        mu, variance, derivative = quantities(beta)
+        return design.T @ (weights * (y - mu) * derivative / variance)
+
+    start = np.zeros(design.shape[1])
+    if family in ("gamma", "inverse_gaussian"):
+        if fixed_effects:
+            start[1:] = .5
+        else:
+            start[0] = .5
+    reference = optimize.root(score, start, tol=1e-11)
+    assert reference.success
+    mu, variance, derivative = quantities(reference.x)
+    info = design.T @ ((weights * derivative**2 / variance)[:, None] * design)
+    obs_scores = design * (weights * (y - mu) * derivative / variance)[:, None]
+    bread = np.linalg.inv(info)
+    covariance = bread @ (obs_scores.T @ obs_scores) @ bread
+    slope = 0 if fixed_effects else 1
+    assert fit.converged
+    assert fit.coefficients["x"] == pytest.approx(reference.x[slope], abs=1e-6)
+    assert fit.vcov.loc["x", "x"] == pytest.approx(covariance[slope, slope], rel=1e-5)
+    np.testing.assert_allclose(fit.fitted_values, mu, atol=1e-6)
+    np.testing.assert_allclose(fit.predict(data), fit.fitted_values, atol=1e-6)
+
+
+@pytest.mark.parametrize("family", ["binomial", "probit"])
+def test_binary_family_separation_and_validation(family):
+    rng = np.random.default_rng(91)
+    group = np.repeat(np.arange(4), 30)
+    y = rng.binomial(1, .5, len(group))
+    y[:30], y[30:60] = 0, 1
+    data = pd.DataFrame({"x": rng.normal(size=len(group)), "y": y, "g": group})
+    fit = feglm("y ~ x | g", data, family=family)
+    assert fit.converged and fit.nobs == 60
+    assert fit.separated.tolist() == list(range(60))
+    assert fit.fitted_values.iloc[:60].isna().all()
+    data.loc[0, "y"] = 2
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        feglm("y ~ x", data, family=family)
+    data["y"] = 0
+    with pytest.raises(ValueError, match="all observations are separated"):
+        feglm("y ~ x | g", data, family=family)
+
+
+def test_additional_family_collinearity_and_nonconvergence():
+    rng = np.random.default_rng(42)
+    x = rng.normal(size=100)
+    data = pd.DataFrame({"x": x, "x2": 2*x, "y": rng.binomial(1, .6, len(x))})
+    fit = feglm("y ~ x + x2", data, family="binomial")
+    assert fit.converged
+    assert fit.coef_table.loc["x2"].isna().all()
+    assert fit.vcov.loc["x2"].isna().all()
+    with pytest.warns(RuntimeWarning, match="did not converge"):
+        incomplete = feglm("y ~ x", data, family="probit", iter_max=1)
+    assert not incomplete.converged
+    assert incomplete.coef_table["std_error"].isna().all()
+
+
+@pytest.mark.parametrize("vcov", ["iid", "cluster", "m-estimator", "dyadic"])
+def test_probit_covariance_with_weights_and_clusters(vcov):
+    rng = np.random.default_rng(42)
+    n = 160
+    x = rng.normal(size=n)
+    a = rng.integers(0, 8, size=n)
+    b = (a + rng.integers(1, 8, size=n)) % 8
+    weights = rng.uniform(.5, 2, n)
+    y = rng.binomial(1, stats.norm.cdf(.2 + .3*x))
+    data = pd.DataFrame(dict(x=x, y=y, a=a, b=b, w=weights))
+    formula = ("y ~ x | 0 | a + b" if vcov == "dyadic" else
+               "y ~ x | 0 | a" if vcov != "iid" else "y ~ x")
+    fit = feglm(formula, data, family="probit", weights="w",
+                vcov=vcov, dev_tol=1e-10)
+    design = np.column_stack((np.ones(n), x))
+    mu = fit.fitted_values.to_numpy()
+    derivative = stats.norm.pdf(fit.eta)
+    variance = mu * (1 - mu)
+    bread = np.linalg.inv(design.T @ ((weights * derivative**2 / variance)[:, None] * design))
+    scores = design * (weights * (y - mu) * derivative / variance)[:, None]
+    if vcov == "iid":
+        expected = bread
+    elif vcov == "dyadic":
+        shared = ((a[:, None] == a) | (a[:, None] == b) |
+                  (b[:, None] == a) | (b[:, None] == b))
+        expected = bread @ (scores.T @ shared @ scores) @ bread * 8 / 7
+    else:
+        sums = np.array([scores[a == group].sum(axis=0) for group in range(8)])
+        expected = bread @ (sums.T @ sums) @ bread * 8 / 7
+    np.testing.assert_allclose(fit.vcov, expected, rtol=1e-6, atol=1e-10)
+
+
+@pytest.mark.parametrize("family", ["Gamma", "inverse.gaussian"])
+def test_positive_family_validation(family):
+    data = pd.DataFrame({"x": [0., 1., 2.], "y": [1., 0., 3.]})
+    with pytest.raises(ValueError, match="positive"):
+        feglm("y ~ x", data, family=family)
+
+
+def test_tobit_matches_gaussian_identity():
+    x = np.arange(20, dtype=float)
+    data = pd.DataFrame({"x": x, "y": 2 + 3*x})
+    np.testing.assert_allclose(feglm("y ~ x", data, family="tobit").coefficients,
+                               feglm("y ~ x", data).coefficients)
+
+
 def test_missing_values_preserve_index_and_weights_alignment():
     data = pd.DataFrame({"y": [1., 3., 5., 7., 9., 11.],
                          "x": [0., 1., 2., np.nan, 4., 5.],
@@ -166,7 +313,7 @@ def test_poisson_separation_reports_original_index():
 
 @pytest.mark.parametrize("kwargs", [
     {"weights": [1, 2]}, {"weights": [-1] * 5}, {"iter_max": 0},
-    {"family": "binomial"}, {"center_tol": float("nan")},
+    {"family": "unknown"}, {"center_tol": float("nan")},
 ])
 def test_invalid_inputs(kwargs):
     data = pd.DataFrame({"x": range(5), "y": range(5)})

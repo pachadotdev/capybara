@@ -65,7 +65,7 @@ feglm_offset_ <- function(object, offset) {
     y,
     offset,
     object[["weights"]],
-    object[["family"]][["family"]],
+    check_family_(object[["family"]]),
     object[["control"]],
     k_list[["codes"]]
   )

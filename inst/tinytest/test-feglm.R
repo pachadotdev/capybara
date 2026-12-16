@@ -80,4 +80,56 @@ local({
   m4 <- feglm(ltrade ~ ldist | ctry1, weights = w, data = rose2004_subset)
 
   expect_true(coef(m1) != coef(m4))
+
+  # Additional GLM families use their canonical links in the shared C++ fitter
+  set.seed(814)
+  n <- 400
+  d <- data.frame(
+    x = rnorm(n),
+    g = rep(seq_len(4), length.out = n),
+    w = runif(n, 0.5, 2),
+    off = runif(n, -0.05, 0.05)
+  )
+  control <- fit_control(dev_tol = 1e-10, center_tol = 1e-10, keep_data = TRUE)
+  for (fam in c("binomial", "probit", "Gamma", "inverse.gaussian")) {
+    positive <- fam %in% c("Gamma", "inverse.gaussian")
+    eta <- if (positive) 0.5 else 0.1
+    eta <- eta + 0.05 * d$x + 0.03 * d$g + d$off
+    d$y <- switch(fam,
+      binomial = rbinom(n, 1, plogis(eta)),
+      probit = rbinom(n, 1, pnorm(eta)),
+      Gamma = rgamma(n, shape = 5, scale = 1 / eta / 5),
+      inverse.gaussian = rgamma(n, shape = 8, scale = 1 / sqrt(eta) / 8)
+    )
+    d <- d[c("y", "x", "g", "w", "off")]
+    family_obj <- switch(fam,
+      binomial = binomial(),
+      probit = binomial(link = "probit"),
+      Gamma = Gamma(),
+      inverse.gaussian = inverse.gaussian()
+    )
+    fit <- feglm(y ~ x | g, d, family = family_obj, weights = d$w,
+                 offset = d$off, control = control)
+    ref <- suppressWarnings(glm(y ~ x + factor(g), d, family = family_obj,
+                                weights = d$w, offset = d$off,
+                                control = glm.control(epsilon = 1e-10)))
+    expect_true(fit$conv)
+    expect_equal(unname(coef(fit)["x"]), unname(coef(ref)["x"]), tolerance = 1e-5)
+    expect_equal(unname(fit$fitted_values), unname(fitted(ref)), tolerance = 1e-5)
+    expect_equal(fit$deviance, ref$deviance, tolerance = 1e-5)
+    refit_eta <- capybara:::feglm_offset_(fit, d$off + coef(fit)["x"] * d$x)
+    expect_equal(unname(refit_eta), unname(fit$eta), tolerance = 1e-5)
+  }
+
+  d_sep <- data.frame(
+    y = c(rep(0, 30), rep(1, 30), rep(c(0, 1), 30)),
+    x = rnorm(120),
+    g = rep(seq_len(4), each = 30)
+  )
+  for (fam in c("binomial", "probit")) {
+    fit <- feglm(y ~ x | g, d_sep, family = fam)
+    expect_true(fit$conv)
+    expect_equal(unname(fit$nobs["nobs_separated"]), 60)
+    expect_true(all(is.na(fit$fitted_values[seq_len(60)])))
+  }
 })

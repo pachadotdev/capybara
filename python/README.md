@@ -15,6 +15,9 @@ This avoids modifying an externally managed system Python.
 
 Building requires a C++20 compiler, CMake, BLAS and LAPACK development libraries. The
 Python uses nanobind to call the C++ functions.
+The checkout uses symlinks for GLM headers shared with R, so Git must support
+symlinks when building directly from the repository. Python source distributions
+contain regular copies of those headers.
 
 Model formulas must be like:
 ```
@@ -52,7 +55,15 @@ print(fit1.confint())
 print(fit2.predict(rose2004, type="response"))
 ```
 
-`feglm` currently supports Gaussian and Poisson families; `fenegbin` fits
+`feglm` supports `"gaussian"` (identity), `"poisson"` (log), `"binomial"`
+(logit), `"probit"`, `"gamma"` (inverse), and `"inverse_gaussian"`
+(inverse squared). `"Gamma"` and `"inverse.gaussian"` are also accepted.
+`"tobit"` uses the Gaussian identity family, as in the R family mapping; it
+does not fit a censored Tobit likelihood. The families use the same C++ GLM
+solver as the R package. Binary
+fixed-effect groups with only zeros or only ones are removed when separation
+checking is enabled; other forms of binary separation are not detected.
+`fenegbin` fits
 negative-binomial models with the log link and estimates `theta` unless
 `init_theta` is provided. The current negative-binomial C++ backend does not
 apply offsets, so the Python wrapper rejects them.
@@ -101,9 +112,8 @@ Fixed effects are available in `result.fixed_effects`. For new data, unseen
 fixed-effect levels contribute zero, matching R. When an array offset was used
 to fit, pass an `offset` array explicitly to `predict(newdata, offset=...)`.
 
-This is not yet full R feature-parity: additional GLM families and many
-control options are not exposed, and models must include at least one structural
-regressor.
+This is not yet full R feature-parity: many control options are not exposed,
+and models must include at least one structural regressor.
 
 ## R and Python comparison
 
