@@ -16,3 +16,4 @@
 ^Makefile$
 ^plosone-article$
 ^src/Makevars$
+^python$

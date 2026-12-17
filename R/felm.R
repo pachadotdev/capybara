@@ -122,6 +122,14 @@ felm <- function(
   # Determine needed columns (validates they exist) ----
   cols_info <- get_needed_cols_(formula, data, weights)
 
+  # Get FE and cluster variable names from formula ----
+  vars <- get_fe_cl_vars_(formula)
+  fe_vars <- vars$fe_vars
+  cl_vars <- vars$cl_vars
+  if (identical(vcov_label, "iid") && length(cl_vars) > 0L) {
+    warning("'vcov = \"iid\"' conflicts with clustering in the formula; clustered standard errors will be used.", call. = FALSE)
+  }
+
   # Preserve original row names ----
   orig_rownames <- rownames(data)
   needs_rowname_conversion <- is.null(orig_rownames)
@@ -165,12 +173,6 @@ felm <- function(
   # Free data for GC
   data <- NULL
   wt <- NULL
-
-  # Get FE and cluster variable names from formula ----
-  vars <- get_fe_cl_vars_(formula)
-  fe_vars <- vars$fe_vars
-  cl_vars <- vars$cl_vars
-  vcov_label <- vcov_result$vcov_label
 
   # Post-processing ----
   nobs_na <- nobs_full - fit[["nobs_used"]]

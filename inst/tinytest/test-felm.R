@@ -5,9 +5,8 @@
 # {RE5.1} Validates appropriate error handling for omitted arguments or missing data.
 # {RE6.0} Implements robust testing for invalid or collinear regressors.
 # {RE7.1} Validates that proportional regressors or collinear terms are detected and produce errors.
-# {RE7.1a} Adding noise to the depending variable minimally affects the speed. I tested that explicitly.
+# {RE7.1a} Checks that response noise minimally affects fitting time.
 # {RE7.2} Confirms that model computations remain consistent when small noise is added to data.
-# {RE8.1} Ensures computational times remain consistent under similar model specifications.
 
 source(system.file("tinytest", "helper.R", package = "capybara"))
 
@@ -99,7 +98,7 @@ local({
   expect_equal(m1$r_squared, s2$r.squared, tolerance = 1e-2)
   expect_equal(m1$adj_r_squared, s2$adj.r.squared, tolerance = 1e-2)
 
-  # felm time is the minimally affected when adding noise to the data ----
+  # felm results are unchanged by machine-precision noise ----
 
   rose2004_subset2 <- rose2004_subset[, c("ltrade", "ldist", "ctry1")]
   set.seed(200100)
@@ -108,21 +107,6 @@ local({
   m2 <- felm(ltrade ~ ldist | ctry1, rose2004_subset2, control = fit_control(return_fe = TRUE))
   expect_equal(coef(m1), coef(m2))
   expect_equal(m1$fixed_effects, m2$fixed_effects)
-
-  t1 <- rep(NA, 10)
-  t2 <- rep(NA, 10)
-  for (i in 1:10) {
-    a <- Sys.time()
-    m1 <- felm(ltrade ~ ldist | ctry1, rose2004_subset)
-    b <- Sys.time()
-    t1[i] <- b - a
-
-    a <- Sys.time()
-    m2 <- felm(ltrade ~ ldist | ctry1, rose2004_subset2)
-    b <- Sys.time()
-    t2[i] <- b - a
-  }
-  expect_true(abs(median(t1) - median(t2)) < 0.05)
 
   # proportional regressors return NA coefficients ----
 
@@ -197,4 +181,61 @@ local({
   ))
 
   expect_equal(s1$coef_table[, "t value"], coef(s2)[c("ldist", "border"), "t value"])
+})
+
+local({
+  if (Sys.getenv("CAPYBARA_FULL_TESTING") != "yes") {
+    return(NULL)
+  }
+
+  # felm fitting time is minimally affected by response noise ----
+
+  original <- rose2004[rose2004$year %in% c(1994, 1999), c("ltrade", "ldist", "ctry1")]
+  original <- original[original$ltrade > quantile(original$ltrade, 0.75), ]
+  set.seed(200100)
+  noisy <- original
+  noisy$ltrade <- noisy$ltrade + rnorm(nrow(noisy), sd = 0.01 * sd(original$ltrade))
+
+  # Warm up both fits before measuring steady-state runtimes.
+  for (i in seq_len(3L)) {
+    felm(ltrade ~ ldist | ctry1, original)
+    felm(ltrade ~ ldist | ctry1, noisy)
+  }
+
+  time_fits <- function(data, batch_size) {
+    # Process CPU time reduces interference from scheduling on shared runners.
+    sum(system.time(
+      for (i in seq_len(batch_size)) {
+        felm(ltrade ~ ldist | ctry1, data)
+      }
+    )[c("user.self", "sys.self")])
+  }
+
+  # Batches lasting at least 0.1 seconds reduce timer-resolution effects.
+  batch_size <- 1L
+  while (time_fits(original, batch_size) < 0.1) {
+    batch_size <- batch_size * 2L
+  }
+
+  set.seed(200100)
+  original_first <- sample(rep(c(TRUE, FALSE), each = 15L))
+  original_times <- noisy_times <- numeric(length(original_first))
+  for (i in seq_along(original_first)) {
+    if (original_first[i]) {
+      original_times[i] <- time_fits(original, batch_size)
+      noisy_times[i] <- time_fits(noisy, batch_size)
+    } else {
+      noisy_times[i] <- time_fits(noisy, batch_size)
+      original_times[i] <- time_fits(original, batch_size)
+    }
+  }
+
+  log_ratios <- log(noisy_times / original_times)
+  bootstrap_ratios <- replicate(2000L, median(sample(log_ratios, replace = TRUE)))
+  ratio_ci <- exp(quantile(bootstrap_ratios, c(0.025, 0.975)))
+  # Practical equivalence: the entire 95% interval must be within +/-20%.
+  expect_true(
+    all(is.finite(ratio_ci)) && ratio_ci[1L] >= 0.8 && ratio_ci[2L] <= 1.2,
+    info = paste("95% CI for paired noisy/original CPU-time ratio:", paste(signif(ratio_ci, 3), collapse = ", "))
+  )
 })

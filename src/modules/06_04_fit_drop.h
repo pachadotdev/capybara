@@ -15,12 +15,12 @@ inline SeparationResult check_group_separation(const vec &y, const vec &w,
   result.num_separated = 0;
   result.converged = true;
 
-  // Only applicable for Poisson/NegBin with fixed effects
   if (fe_map.K == 0) {
     return result;
   }
 
-  if (family_type != POISSON && family_type != NEG_BIN) {
+  if (family_type != POISSON && family_type != NEG_BIN &&
+      family_type != BINOMIAL && family_type != PROBIT) {
     return result;
   }
 
@@ -116,8 +116,9 @@ inline SeparationResult check_group_separation(const vec &y, const vec &w,
 
         bool is_separated = false;
 
-        // Poisson/NegBin: groups where mean(y) <= 0 => all zeros
-        is_separated = (grp_mean <= 0.0);
+        is_separated = (grp_mean <= 0.0) ||
+                       ((family_type == BINOMIAL || family_type == PROBIT) &&
+                        grp_mean >= 1.0);
 
         if (is_separated) {
           // Mark all members of this degenerate group

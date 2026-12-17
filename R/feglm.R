@@ -62,12 +62,13 @@
 #'  functions.
 #' @param weights an optional string with the name of the prior weights variable in \code{data}.
 #' @param vcov an optional character string specifying the type of variance-covariance estimator.
-#'  One of \code{"iid"} (default OLS, ignore cluster part of formula), \code{"hetero"} (heteroskedastic-robust
+#'  One of \code{"iid"} (model-based standard errors), \code{"hetero"} (heteroskedastic-robust
 #'  HC0, computed in C++ - no cluster variable needed), \code{"cluster"} (one-way sandwich using the cluster
 #'  variable in the formula), \code{"m-estimator"} (M-estimator one-way sandwich), or \code{"dyadic"}
 #'  (Cameron-Miller dyadic sandwich; requires two entity variables in the third part of the formula).
 #'  When \code{NULL} (default), the type is inferred from the formula: if a cluster variable is present the
 #'  standard sandwich is used, otherwise the inverse Hessian (IID) is returned.
+#'  Specifying \code{"iid"} with a cluster variable issues a warning and uses clustered standard errors.
 #' @param beta_start an optional vector of starting values for the structural parameters in the linear predictor.
 #'  Default is \eqn{\boldsymbol{\beta} = \mathbf{0}}{\beta = 0}.
 #' @param eta_start an optional vector of starting values for the linear predictor.
@@ -199,6 +200,9 @@ feglm <- function(
   vars <- get_fe_cl_vars_(formula)
   fe_vars <- vars$fe_vars
   cl_vars <- vars$cl_vars
+  if (identical(vcov_label, "iid") && length(cl_vars) > 0L) {
+    warning("'vcov = \"iid\"' conflicts with clustering in the formula; clustered standard errors will be used.", call. = FALSE)
+  }
 
   # Number of columns in design matrix (for beta initialization)
   # This is a rough estimate from formula
