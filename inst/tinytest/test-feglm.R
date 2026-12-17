@@ -121,6 +121,40 @@ local({
     expect_equal(unname(refit_eta), unname(fit$eta), tolerance = 1e-5)
   }
 
+  for (fam in c("gaussian", "poisson")) {
+    d$y <- if (fam == "gaussian") {
+      rnorm(n, 1 + 0.1 * d$x + 0.1 * d$g + d$off)
+    } else {
+      rpois(n, exp(0.1 * d$x + 0.1 * d$g + d$off))
+    }
+    fit <- feglm(y ~ x | g, d, family = fam, weights = d$w,
+                 offset = d$off, control = control)
+    refit_eta <- capybara:::feglm_offset_(fit, d$off + coef(fit)["x"] * d$x)
+    expect_equal(unname(refit_eta), unname(fit$eta), tolerance = 1e-5)
+  }
+
+  d$y <- rnbinom(n, mu = exp(0.3 + 0.2 * d$x + 0.1 * d$g + d$off),
+                 size = 0.8)
+  nb_fit <- fenegbin(y ~ x | g, d, weights = d$w, offset = d$off,
+                     control = control)
+  nb_offset <- d$off + 0.2 * d$x
+  for (theta in c(nb_fit$theta, 0.3, 5)) {
+    nb_fit$theta <- theta
+    refit_eta <- capybara:::feglm_offset_(nb_fit, nb_offset)
+    ref <- glm(y ~ factor(g), d, family = MASS::negative.binomial(theta),
+               weights = w, offset = nb_offset,
+               control = glm.control(epsilon = 1e-11))
+    expect_equal(unname(refit_eta), unname(ref$linear.predictors), tolerance = 1e-5)
+  }
+  for (theta in c(0, -1, Inf)) {
+    nb_fit$theta <- theta
+    expect_error(capybara:::feglm_offset_(nb_fit, nb_offset),
+                 "theta must be finite and positive")
+  }
+  nb_fit$family$link <- "identity"
+  expect_error(capybara:::feglm_offset_(nb_fit, nb_offset),
+               "requires a log link")
+
   d_sep <- data.frame(
     y = c(rep(0, 30), rep(1, 30), rep(c(0, 1), 30)),
     x = rnorm(120),

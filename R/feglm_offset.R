@@ -60,12 +60,17 @@ feglm_offset_ <- function(object, offset) {
   if (is.integer(y)) {
     y <- as.numeric(y)
   }
+  is_negbin <- inherits(object, "fenegbin")
+  if (is_negbin && object[["family"]][["link"]] != "log") {
+    stop("Negative binomial offset fitting requires a log link.", call. = FALSE)
+  }
   feglm_offset_fit_(
     eta,
     y,
     offset,
     object[["weights"]],
-    check_family_(object[["family"]]),
+    if (is_negbin) "negative_binomial" else check_family_(object[["family"]]),
+    if (is_negbin) object[["theta"]] else 0,
     object[["control"]],
     k_list[["codes"]]
   )

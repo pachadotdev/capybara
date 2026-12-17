@@ -1329,27 +1329,13 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
 // Working weights and adjusted response for offset-only fitting
 using OffsetWwYadj = void (*)(vec &w_working, vec &yadj, const vec &w,
                               const vec &mu, const vec &y, const vec &eta,
-                              const vec &offset);
-
-inline void offset_ww_yadj_gaussian(vec &w_working, vec &yadj, const vec &w,
-                                    const vec &mu, const vec &y, const vec &eta,
-                                    const vec &offset) {
-  w_working = w;
-  yadj = (y - mu) + eta - offset;
-}
-
-inline void offset_ww_yadj_poisson(vec &w_working, vec &yadj, const vec &w,
-                                   const vec &mu, const vec &y, const vec &eta,
-                                   const vec &offset) {
-  w_working = w % mu;
-  yadj = (y - mu) / mu + eta - offset;
-}
+                              const vec &offset, double theta);
 
 template <WorkingWtsNu working>
 inline void offset_ww_yadj_family(vec &w_working, vec &yadj, const vec &w,
                                   const vec &mu, const vec &y, const vec &eta,
-                                  const vec &offset) {
-  working(w_working, yadj, w, mu, y, eta, 0.0);
+                                  const vec &offset, double theta) {
+  working(w_working, yadj, w, mu, y, eta, theta);
   yadj += eta - offset;
 }
 
@@ -1357,10 +1343,11 @@ inline OffsetWwYadj get_offset_ww_yadj_fn(Family family_type) {
   switch (family_type) {
   case GAUSSIAN:
   case TOBIT:
-    return offset_ww_yadj_gaussian;
+    return offset_ww_yadj_family<ww_nu_gaussian>;
   case POISSON:
+    return offset_ww_yadj_family<ww_nu_poisson>;
   case NEG_BIN:
-    return offset_ww_yadj_poisson;
+    return offset_ww_yadj_family<ww_nu_negbin>;
   case BINOMIAL:
     return offset_ww_yadj_family<ww_nu_binomial>;
   case PROBIT:
@@ -1375,9 +1362,14 @@ inline OffsetWwYadj get_offset_ww_yadj_fn(Family family_type) {
 }
 
 vec feglm_offset_fit(vec &eta, const vec &y, const vec &offset, const vec &w,
-                     const Family family_type, const FlatFEMap &fe_map_in,
+                     const Family family_type, const double theta,
+                     const FlatFEMap &fe_map_in,
                      const CapybaraParameters &params) {
   const uword n = y.n_elem;
+
+  if (family_type == NEG_BIN && (!std::isfinite(theta) || theta <= 0.0)) {
+    cpp4r::stop("Negative binomial theta must be finite and positive.");
+  }
 
   // Get function pointers once
   const MuFromEta mu_ = get_mu_fn(family_type);
@@ -1391,7 +1383,7 @@ vec feglm_offset_fit(vec &eta, const vec &y, const vec &offset, const vec &w,
   // Initial mu
   mu_(mu, eta);
 
-  double dev = dev_resids(y, mu, 0.0, w, family_type);
+  double dev = dev_resids(y, mu, theta, w, family_type);
 
   // Adaptive tolerance for large models
   double adaptive_tol = params.center_tol;
@@ -1410,7 +1402,7 @@ vec feglm_offset_fit(vec &eta, const vec &y, const vec &offset, const vec &w,
     const double dev0 = dev;
 
     // Compute working weights and adjusted response
-    ww_yadj_(w_working, yadj, w, mu, y, eta, offset);
+    ww_yadj_(w_working, yadj, w, mu, y, eta, offset, theta);
 
     // Only update weights on the persistent FE map
     if (fe_map.K > 0) {
@@ -1433,13 +1425,14 @@ vec feglm_offset_fit(vec &eta, const vec &y, const vec &offset, const vec &w,
       eta = eta0 + rho * eta_upd;
       mu_(mu, eta);
 
-      dev = dev_resids(y, mu, 0.0, w, family_type);
+      dev = dev_resids(y, mu, theta, w, family_type);
       const double dev_ratio_inner = (dev - dev0) / (0.1 + std::fabs(dev0));
 
       dev_crit = std::isfinite(dev);
       val_crit = valid_eta(eta, family_type) && valid_mu(mu, family_type);
       imp_crit = (family_type == BINOMIAL || family_type == PROBIT ||
-                  family_type == GAMMA || family_type == INV_GAUSSIAN)
+                  family_type == GAMMA || family_type == INV_GAUSSIAN ||
+                  family_type == NEG_BIN)
                      ? dev <= dev0 + 1e-12 * (1.0 + std::abs(dev0))
                      : dev_ratio_inner <= -params.dev_tol;
 

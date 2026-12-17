@@ -1026,8 +1026,8 @@ feglm_fit_(const std::string &formula_str, SEXP df, const doubles &beta_r,
 [[cpp4r::register]] doubles
 feglm_offset_fit_(const doubles &eta_r, const doubles &y_r,
                   const doubles &offset_r, const doubles &wt_r,
-                  const std::string &family, const list &control,
-                  const list &fe_codes) {
+                  const std::string &family, const double &theta,
+                  const list &control, const list &fe_codes) {
   vec eta = as_col(eta_r);
   vec y = as_col(y_r);
   vec offset = as_col(offset_r);
@@ -1041,7 +1041,7 @@ feglm_offset_fit_(const doubles &eta_r, const doubles &y_r,
   capybara::Family family_type = capybara::get_family_type(fam);
 
   return as_doubles(capybara::feglm_offset_fit(eta, y, offset, w, family_type,
-                                               fe_map, params));
+                                               theta, fe_map, params));
 }
 
 [[cpp4r::register]] list

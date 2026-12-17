@@ -35,10 +35,10 @@ extern "C" SEXP _capybara_feglm_fit_matrix_(SEXP X_r, SEXP y_r, SEXP beta_r, SEX
   END_CPP4R
 }
 // capybara.h
-doubles feglm_offset_fit_(const doubles & eta_r, const doubles & y_r, const doubles & offset_r, const doubles & wt_r, const std::string & family, const list & control, const list & fe_codes);
-extern "C" SEXP _capybara_feglm_offset_fit_(SEXP eta_r, SEXP y_r, SEXP offset_r, SEXP wt_r, SEXP family, SEXP control, SEXP fe_codes) {
+doubles feglm_offset_fit_(const doubles & eta_r, const doubles & y_r, const doubles & offset_r, const doubles & wt_r, const std::string & family, const double & theta, const list & control, const list & fe_codes);
+extern "C" SEXP _capybara_feglm_offset_fit_(SEXP eta_r, SEXP y_r, SEXP offset_r, SEXP wt_r, SEXP family, SEXP theta, SEXP control, SEXP fe_codes) {
   BEGIN_CPP4R
-    return cpp4r::as_sexp(feglm_offset_fit_(cpp4r::as_cpp<cpp4r::decay_t<const doubles &>>(eta_r), cpp4r::as_cpp<cpp4r::decay_t<const doubles &>>(y_r), cpp4r::as_cpp<cpp4r::decay_t<const doubles &>>(offset_r), cpp4r::as_cpp<cpp4r::decay_t<const doubles &>>(wt_r), cpp4r::as_cpp<cpp4r::decay_t<const std::string &>>(family), cpp4r::as_cpp<cpp4r::decay_t<const list &>>(control), cpp4r::as_cpp<cpp4r::decay_t<const list &>>(fe_codes)));
+    return cpp4r::as_sexp(feglm_offset_fit_(cpp4r::as_cpp<cpp4r::decay_t<const doubles &>>(eta_r), cpp4r::as_cpp<cpp4r::decay_t<const doubles &>>(y_r), cpp4r::as_cpp<cpp4r::decay_t<const doubles &>>(offset_r), cpp4r::as_cpp<cpp4r::decay_t<const doubles &>>(wt_r), cpp4r::as_cpp<cpp4r::decay_t<const std::string &>>(family), cpp4r::as_cpp<cpp4r::decay_t<const double &>>(theta), cpp4r::as_cpp<cpp4r::decay_t<const list &>>(control), cpp4r::as_cpp<cpp4r::decay_t<const list &>>(fe_codes)));
   END_CPP4R
 }
 // capybara.h
@@ -76,7 +76,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_capybara_felm_fit_", (DL_FUNC) &_capybara_felm_fit_, 4},
     {"_capybara_feglm_fit_", (DL_FUNC) &_capybara_feglm_fit_, 9},
     {"_capybara_feglm_fit_matrix_", (DL_FUNC) &_capybara_feglm_fit_matrix_, 14},
-    {"_capybara_feglm_offset_fit_", (DL_FUNC) &_capybara_feglm_offset_fit_, 7},
+    {"_capybara_feglm_offset_fit_", (DL_FUNC) &_capybara_feglm_offset_fit_, 8},
     {"_capybara_fenegbin_fit_", (DL_FUNC) &_capybara_fenegbin_fit_, 9},
     {"_capybara_fepoisson_asymmetric_fit_", (DL_FUNC) &_capybara_fepoisson_asymmetric_fit_, 7},
     {"_capybara_compute_sandwich_vcov_", (DL_FUNC) &_capybara_compute_sandwich_vcov_, 6},
