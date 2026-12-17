@@ -26,8 +26,9 @@ struct SeparationReluWorkspace {
   vec beta;       // p * 1 coefficients
   uvec excluded;  // p * 1 excluded columns mask
   uword cached_p; // cached number of columns
+  uword rank;
 
-  SeparationReluWorkspace() : cached_p(0) {}
+  SeparationReluWorkspace() : cached_p(0), rank(0) {}
 
   void ensure_size(uword n, uword num_boundary, uword p = 0) {
     if (xbd.n_elem != n) {
@@ -57,7 +58,8 @@ struct SeparationReluWorkspace {
 
 // Inlined WLS solver using workspace buffers (avoids allocations)
 inline void solve_wls_inplace(const mat &X, const vec &y, const vec &w,
-                              vec &residuals, SeparationReluWorkspace &ws) {
+                              vec &residuals, SeparationReluWorkspace &ws,
+                              bool reuse_factor) {
   const uword p = X.n_cols;
   if (p == 0) {
     residuals = y;
@@ -78,24 +80,20 @@ inline void solve_wls_inplace(const mat &X, const vec &y, const vec &w,
     Xw.set_size(X.n_rows, p);
   }
 
-  // Form weighted design matrix
-  Xw = X.each_col() % w;
-
-  // Form normal equations: X'WX and X'Wy
-  XtWX = X.t() * Xw;
+  if (!reuse_factor) {
+    Xw = X.each_col() % w;
+    XtWX = X.t() * Xw;
+    chol_rank(R, excluded, ws.rank, XtWX, "upper");
+  }
   XtWy = Xw.t() * y;
-
-  // Rank-revealing Cholesky
-  uword rank;
-  chol_rank(R, excluded, rank, XtWX, "upper");
 
   beta.zeros();
 
-  if (rank == p) {
+  if (ws.rank == p) {
     // Full rank: solve via back-substitution
     solve(z, trimatl(R.t()), XtWy, solve_opts::fast);
     solve(beta, trimatu(R), z, solve_opts::fast);
-  } else if (rank > 0) {
+  } else if (ws.rank > 0) {
     // Rank-deficient: solve on non-excluded columns
     const uvec included = find(excluded == 0);
     if (included.n_elem > 0) {
@@ -203,8 +201,9 @@ detect_separation_relu(const vec &y, const mat &X, const vec &w,
       }
     }
 
-    // Use inlined WLS solver with workspace buffers
-    solve_wls_inplace(X, u, weights, resid, work);
+    // Before acceleration, X and the regression weights are unchanged.
+    solve_wls_inplace(X, u, weights, resid, work,
+                      iter > 0 && !convergence_is_stuck);
     xbd = u - resid;
 
     const double ee = dot(resid, resid);
