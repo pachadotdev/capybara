@@ -125,7 +125,7 @@ inline std::string tidy_family(const std::string &family) {
   return fam;
 }
 
-Family get_family_type(const std::string &fam) {
+inline Family get_family_type(const std::string &fam) {
   static const std::unordered_map<std::string, Family> family_map = {
       {"gaussian", GAUSSIAN},
       {"poisson", POISSON},

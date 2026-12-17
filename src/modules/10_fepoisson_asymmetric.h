@@ -258,7 +258,7 @@ appml_iterate(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
 }
 
 // Main APPML fit function
-InferenceAPPML fepoisson_asymmetric_fit(mat &X, const vec &y, const vec &w,
+inline InferenceAPPML fepoisson_asymmetric_fit(mat &X, const vec &y, const vec &w,
                                         const FlatFEMap &fe_map,
                                         const CapybaraParameters &params,
                                         const vec &offset = vec(),

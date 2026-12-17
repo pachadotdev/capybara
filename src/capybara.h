@@ -1444,7 +1444,7 @@ compute_sandwich_vcov_(const doubles_matrix<> &MX_r, const doubles &resid_r,
     }
     field<uvec> cluster_groups = build_cluster_groups(cluster1_r, keep_idx);
     return as_doubles_matrix(
-        capybara::sandwich_vcov_mestimator_(H, MX, resid, cluster_groups));
+        capybara::sandwich_vcov_resid_(MX, resid, H, cluster_groups));
   }
 
   // Two-way clustered (Cameron-Gelbach-Miller)
@@ -1455,44 +1455,8 @@ compute_sandwich_vcov_(const doubles_matrix<> &MX_r, const doubles &resid_r,
     field<uvec> cl1_groups = build_cluster_groups(cluster1_r, keep_idx);
     field<uvec> cl2_groups = build_cluster_groups(cluster2_r, keep_idx);
 
-    // V_{2way} = V_{c1} + V_{c2} - V_{c1*c2}
-    mat V1 = capybara::sandwich_vcov_mestimator_(H, MX, resid, cl1_groups);
-    mat V2 = capybara::sandwich_vcov_mestimator_(H, MX, resid, cl2_groups);
-
-    // Build interaction groups
-    std::vector<uword> obs_to_cl1(n), obs_to_cl2(n);
-    for (uword g = 0; g < cl1_groups.n_elem; ++g) {
-      const uvec &idx = cl1_groups(g);
-      for (uword i = 0; i < idx.n_elem; ++i)
-        obs_to_cl1[idx(i)] = g;
-    }
-    for (uword h = 0; h < cl2_groups.n_elem; ++h) {
-      const uvec &idx = cl2_groups(h);
-      for (uword i = 0; i < idx.n_elem; ++i)
-        obs_to_cl2[idx(i)] = h;
-    }
-
-    std::unordered_map<uword, uword> pair_map;
-    std::vector<std::vector<uword>> pair_buckets;
-    uword G2 = cl2_groups.n_elem;
-    for (uword i = 0; i < n; ++i) {
-      const uword key = obs_to_cl1[i] * G2 + obs_to_cl2[i];
-      auto it = pair_map.find(key);
-      if (it == pair_map.end()) {
-        pair_map[key] = pair_buckets.size();
-        pair_buckets.push_back({i});
-      } else {
-        pair_buckets[it->second].push_back(i);
-      }
-    }
-
-    field<uvec> cl12_groups(pair_buckets.size());
-    for (uword g = 0; g < pair_buckets.size(); ++g) {
-      cl12_groups(g) = uvec(pair_buckets[g]);
-    }
-
-    mat V12 = capybara::sandwich_vcov_mestimator_(H, MX, resid, cl12_groups);
-    return as_doubles_matrix(V1 + V2 - V12);
+    return as_doubles_matrix(
+        capybara::sandwich_vcov_twoway_resid_(MX, resid, H, cl1_groups, cl2_groups));
   }
 
   // Dyadic clustered (Cameron-Miller for trade/network data)

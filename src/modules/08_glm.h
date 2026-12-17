@@ -443,7 +443,7 @@ inline void expand_separation_result(InferenceGLM &result,
   }
 }
 
-InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
+inline InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
                        const double &theta, const Family family_type,
                        const FlatFEMap &fe_map,
                        const CapybaraParameters &params,
@@ -1227,35 +1227,10 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
     };
 
     // Covariance matrix
-    if (params.vcov_type == "hetero") {
-      // HC0: heteroskedastic-robust, no clustering needed
-      const vec resid = score_residual();
-      result.vcov = sandwich_vcov_hetero_(MX, resid, H);
-    } else if (params.vcov_type == "two-way" && entity1_groups != nullptr &&
-               entity2_groups != nullptr) {
-      // Two-way cluster (Cameron, Gelbach & Miller 2011): V1 + V2 - V12
-      const vec resid = score_residual();
-      result.vcov = sandwich_vcov_twoway_resid_(
-          MX, resid, H, *entity1_groups, *entity2_groups);
-    } else if (params.vcov_type == "m-estimator-dyadic" &&
-               entity1_groups != nullptr && entity2_groups != nullptr) {
-      // Dyadic-robust (Cameron & Miller 2014): uses memory-efficient overload
-      // that computes scores on-the-fly without N*P allocation
-      const vec resid = score_residual();
-      result.vcov = sandwich_vcov_mestimator_dyadic_(
-          H, MX, resid, *entity1_groups, *entity2_groups);
-    } else if (cluster_groups != nullptr && cluster_groups->n_elem > 0) {
-      if (params.vcov_type == "m-estimator") {
-        // Memory-efficient: computes scores on-the-fly
-        const vec resid = score_residual();
-        result.vcov = sandwich_vcov_mestimator_(H, MX, resid, *cluster_groups);
-      } else {
-        const vec resid = score_residual();
-        result.vcov = sandwich_vcov_resid_(MX, resid, H, *cluster_groups);
-      }
-    } else {
+    if (!robust_vcov(result.vcov, params.vcov_type, MX, score_residual(), H,
+                     cluster_groups, entity1_groups, entity2_groups)) {
       mat H_inv;
-      if (!inv_sympd(H_inv, H) && !inv(H_inv, H)) {
+      if (!inv_sym_or_gen(H_inv, H)) {
         H_inv.set_size(H.n_rows, H.n_cols);
         H_inv.fill(datum::inf);
       }
@@ -1364,7 +1339,7 @@ inline OffsetWwYadj get_offset_ww_yadj_fn(Family family_type) {
   }
 }
 
-vec feglm_offset_fit(vec &eta, const vec &y, const vec &offset, const vec &w,
+inline vec feglm_offset_fit(vec &eta, const vec &y, const vec &offset, const vec &w,
                      const Family family_type, const double theta,
                      const FlatFEMap &fe_map_in,
                      const CapybaraParameters &params) {

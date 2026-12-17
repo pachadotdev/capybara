@@ -53,7 +53,7 @@ inline double estimate_theta(const vec &y, const vec &mu = vec(),
   return std::clamp(theta_raw, theta_min, theta_max);
 }
 
-InferenceNegBin fenegbin_fit(mat &X, const vec &y, const vec &w,
+inline InferenceNegBin fenegbin_fit(mat &X, const vec &y, const vec &w,
                              const FlatFEMap &fe_map,
                              const CapybaraParameters &params,
                              const vec &offset = vec(), double init_theta = 0.0,

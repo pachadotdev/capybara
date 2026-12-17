@@ -26,16 +26,21 @@ wild_score_bootstrap(const mat &mx, const vec &resid, const vec &weights,
   const uword n = mx.n_rows;
   const uword p = mx.n_cols;
   mat scores(G, p, fill::zeros);
+  vec r(n);
   for (uword i = 0; i < n; ++i) {
-    const double r = resid(i) * (weights.n_elem ? weights(i) : 1.0);
-    if (!std::isfinite(r) || groups[i] < 1 || groups[i] > G) {
+    r(i) = resid(i) * (weights.n_elem ? weights(i) : 1.0);
+    if (!std::isfinite(r(i)) || groups[i] < 1 || groups[i] > G) {
       cpp4r::stop("Non-finite or invalid bootstrap scores");
     }
-    for (uword j = 0; j < p; ++j) {
-      const double x = mx(i, j);
-      if (!std::isfinite(x))
-        cpp4r::stop("Non-finite bootstrap design matrix");
-      scores(groups[i] - 1, j) += x * r;
+  }
+  if (!mx.is_finite()) {
+    cpp4r::stop("Non-finite bootstrap design matrix");
+  }
+  for (uword j = 0; j < p; ++j) {
+    const double *x = mx.colptr(j);
+    double *s = scores.colptr(j);
+    for (uword i = 0; i < n; ++i) {
+      s[groups[i] - 1] += x[i] * r(i);
     }
   }
 
@@ -47,28 +52,31 @@ wild_score_bootstrap(const mat &mx, const vec &resid, const vec &weights,
   }
 
   WildBootstrapResult result;
-  result.draws.set_size(B, p);
   result.p_value.zeros(p);
   result.ci.set_size(p, 2);
-  vec wild(G);
   const double s5 = std::sqrt(5.0);
+  const bool rademacher = weights_type == "rademacher";
+  const bool mammen = weights_type == "mammen";
+
+  // G * B matrix of wild weights, one column per draw
+  mat wild(G, B);
+  GetRNGstate();
   for (int b = 0; b < B; ++b) {
-    GetRNGstate();
     for (int g = 0; g < G; ++g) {
-      if (weights_type == "rademacher") {
-        wild(g) = R_unif_index(2.0) == 0 ? -1.0 : 1.0;
-      } else if (weights_type == "mammen") {
-        wild(g) = unif_rand() < (s5 + 1.0) / (2.0 * s5) ? -(s5 - 1.0) / 2.0
-                                                        : (s5 + 1.0) / 2.0;
+      if (rademacher) {
+        wild(g, b) = R_unif_index(2.0) == 0 ? -1.0 : 1.0;
+      } else if (mammen) {
+        wild(g, b) = unif_rand() < (s5 + 1.0) / (2.0 * s5)
+                         ? -(s5 - 1.0) / 2.0
+                         : (s5 + 1.0) / 2.0;
       } else {
-        wild(g) = norm_rand();
+        wild(g, b) = norm_rand();
       }
     }
-    PutRNGstate();
-    result.draws.row(b) = (influence * wild).t();
-    if (b % 128 == 0)
-      R_CheckUserInterrupt();
   }
+  PutRNGstate();
+  R_CheckUserInterrupt();
+  result.draws = (influence * wild).t();
 
   for (uword j = 0; j < p; ++j) {
     vec sorted = sort(result.draws.col(j));
