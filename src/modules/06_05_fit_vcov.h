@@ -14,8 +14,8 @@ namespace capybara {
 // cluster_groups: indices for each cluster
 // Returns: sandwich covariance matrix (p * p)
 
-inline mat sandwich_vcov_(const mat &MX, const vec &y, const vec &mu,
-                          const mat &H, const field<uvec> &cluster_groups) {
+inline mat sandwich_vcov_resid_(const mat &MX, const vec &resid, const mat &H,
+                                const field<uvec> &cluster_groups) {
   const uword p = MX.n_cols;
   const uword G = cluster_groups.n_elem;
 
@@ -27,8 +27,6 @@ inline mat sandwich_vcov_(const mat &MX, const vec &y, const vec &mu,
     }
   }
 
-  // Precompute residuals
-  vec resid = y - mu;
   const double *resid_ptr = resid.memptr();
 
   const double adj = (G > 1) ? static_cast<double>(G) / (G - 1.0) : 1.0;
@@ -65,14 +63,20 @@ inline mat sandwich_vcov_(const mat &MX, const vec &y, const vec &mu,
   return (adj * H_inv) * B * H_inv;
 }
 
+inline mat sandwich_vcov_(const mat &MX, const vec &y, const vec &mu,
+                          const mat &H, const field<uvec> &cluster_groups) {
+  const vec resid = y - mu;
+  return sandwich_vcov_resid_(MX, resid, H, cluster_groups);
+}
+
 ///////////////////////////////////////////////////////////////////////////
 // Two-way cluster covariance matrix (Cameron-Gelbach-Miller 2011)
 // V_{2way} = V_{c1} + V_{c2} - V_{c1 * c2}
 ///////////////////////////////////////////////////////////////////////////
 
-inline mat sandwich_vcov_twoway_(const mat &MX, const vec &y, const vec &mu,
-                                 const mat &H, const field<uvec> &cl1_groups,
-                                 const field<uvec> &cl2_groups) {
+inline mat sandwich_vcov_twoway_resid_(
+    const mat &MX, const vec &resid, const mat &H,
+    const field<uvec> &cl1_groups, const field<uvec> &cl2_groups) {
   const uword n = MX.n_rows;
   const uword G1 = cl1_groups.n_elem;
   const uword G2 = cl2_groups.n_elem;
@@ -110,11 +114,18 @@ inline mat sandwich_vcov_twoway_(const mat &MX, const vec &y, const vec &mu,
     cl12_groups(g) = uvec(pair_buckets[g]);
   }
 
-  const mat V1 = sandwich_vcov_(MX, y, mu, H, cl1_groups);
-  const mat V2 = sandwich_vcov_(MX, y, mu, H, cl2_groups);
-  const mat V12 = sandwich_vcov_(MX, y, mu, H, cl12_groups);
+  const mat V1 = sandwich_vcov_resid_(MX, resid, H, cl1_groups);
+  const mat V2 = sandwich_vcov_resid_(MX, resid, H, cl2_groups);
+  const mat V12 = sandwich_vcov_resid_(MX, resid, H, cl12_groups);
 
   return V1 + V2 - V12;
+}
+
+inline mat sandwich_vcov_twoway_(const mat &MX, const vec &y, const vec &mu,
+                                 const mat &H, const field<uvec> &cl1_groups,
+                                 const field<uvec> &cl2_groups) {
+  const vec resid = y - mu;
+  return sandwich_vcov_twoway_resid_(MX, resid, H, cl1_groups, cl2_groups);
 }
 
 ///////////////////////////////////////////////////////////////////////////

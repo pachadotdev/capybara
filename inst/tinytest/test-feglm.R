@@ -87,6 +87,7 @@ local({
   d <- data.frame(
     x = rnorm(n),
     g = rep(seq_len(4), length.out = n),
+    cl = rep(seq_len(n / 20), each = 20),
     w = runif(n, 0.5, 2),
     off = runif(n, -0.05, 0.05)
   )
@@ -101,19 +102,20 @@ local({
       Gamma = rgamma(n, shape = 5, scale = 1 / eta / 5),
       inverse.gaussian = rgamma(n, shape = 8, scale = 1 / sqrt(eta) / 8)
     )
-    d <- d[c("y", "x", "g", "w", "off")]
+    d <- d[c("y", "x", "g", "cl", "w", "off")]
     family_obj <- switch(fam,
       binomial = binomial(),
       probit = binomial(link = "probit"),
       Gamma = Gamma(),
       inverse.gaussian = inverse.gaussian()
     )
-    fit <- feglm(y ~ x | g, d, family = family_obj, weights = d$w,
+    fit <- feglm(y ~ x | g | cl, d, family = family_obj, weights = d$w,
                  offset = d$off, control = control)
     ref <- suppressWarnings(glm(y ~ x + factor(g), d, family = family_obj,
                                 weights = d$w, offset = d$off,
                                 control = glm.control(epsilon = 1e-10)))
     expect_true(fit$conv)
+    expect_true(all(is.finite(vcov(fit))))
     expect_equal(unname(coef(fit)["x"]), unname(coef(ref)["x"]), tolerance = 1e-5)
     expect_equal(unname(fit$fitted_values), unname(fitted(ref)), tolerance = 1e-5)
     expect_equal(fit$deviance, ref$deviance, tolerance = 1e-5)

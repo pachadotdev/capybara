@@ -88,14 +88,16 @@ inline void ww_nu_probit(vec &w_working, vec &nu, const vec &w, const vec &mu,
 
 inline void ww_nu_gamma(vec &w_working, vec &nu, const vec &w, const vec &mu,
                         const vec &y, const vec &, double) {
-  w_working = w % square(mu);
-  nu = (mu - y) / square(mu);
+  const vec mu_squared = square(mu);
+  w_working = w % mu_squared;
+  nu = (mu - y) / mu_squared;
 }
 
 inline void ww_nu_inv_gaussian(vec &w_working, vec &nu, const vec &w,
                                const vec &mu, const vec &y, const vec &, double) {
-  w_working = 0.25 * w % (mu % mu % mu);
-  nu = 2.0 * (mu - y) / (mu % mu % mu);
+  const vec mu_cubed = mu % mu % mu;
+  w_working = 0.25 * w % mu_cubed;
+  nu = 2.0 * (mu - y) / mu_cubed;
 }
 
 // Get function pointers for a family (called once, not in loop)
@@ -1218,37 +1220,38 @@ InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const vec &w,
     cpp4r::message(msg_tfe.str());
 #endif
 
-    vec score_y = y;
-    vec score_mu = mu;
-    if (extended_family) {
-      score_y = w_working % nu;
-      score_mu.zeros();
-    }
+    const auto score_residual = [&]() -> vec {
+      if (extended_family)
+        return w_working % nu;
+      return y - mu;
+    };
 
     // Covariance matrix
     if (params.vcov_type == "hetero") {
       // HC0: heteroskedastic-robust, no clustering needed
-      const vec resid = score_y - score_mu;
+      const vec resid = score_residual();
       result.vcov = sandwich_vcov_hetero_(MX, resid, H);
     } else if (params.vcov_type == "two-way" && entity1_groups != nullptr &&
                entity2_groups != nullptr) {
       // Two-way cluster (Cameron, Gelbach & Miller 2011): V1 + V2 - V12
-      result.vcov =
-          sandwich_vcov_twoway_(MX, score_y, score_mu, H, *entity1_groups, *entity2_groups);
+      const vec resid = score_residual();
+      result.vcov = sandwich_vcov_twoway_resid_(
+          MX, resid, H, *entity1_groups, *entity2_groups);
     } else if (params.vcov_type == "m-estimator-dyadic" &&
                entity1_groups != nullptr && entity2_groups != nullptr) {
       // Dyadic-robust (Cameron & Miller 2014): uses memory-efficient overload
       // that computes scores on-the-fly without N*P allocation
-      const vec resid = score_y - score_mu;
+      const vec resid = score_residual();
       result.vcov = sandwich_vcov_mestimator_dyadic_(
           H, MX, resid, *entity1_groups, *entity2_groups);
     } else if (cluster_groups != nullptr && cluster_groups->n_elem > 0) {
       if (params.vcov_type == "m-estimator") {
         // Memory-efficient: computes scores on-the-fly
-        const vec resid = score_y - score_mu;
+        const vec resid = score_residual();
         result.vcov = sandwich_vcov_mestimator_(H, MX, resid, *cluster_groups);
       } else {
-        result.vcov = sandwich_vcov_(MX, score_y, score_mu, H, *cluster_groups);
+        const vec resid = score_residual();
+        result.vcov = sandwich_vcov_resid_(MX, resid, H, *cluster_groups);
       }
     } else {
       mat H_inv;
