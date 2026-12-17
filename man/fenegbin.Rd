@@ -27,7 +27,10 @@ fenegbin(
  linear predictor. If a formula, it should be of the form \code{~ variable}.}
 
 \item{formula}{an object of class \code{"formula"}: a symbolic description of the model to be fitted. \code{formula}
- must be of type \code{response ~ slopes | fixed_effects | cluster}.}
+ must be of type \code{response ~ slopes | fixed_effects | cluster}.
+ Use explicit syntactic column names joined by \code{+}; interactions,
+ functions and \code{.} in formulas are not supported. Create transformed
+ columns before fitting.}
 
 \item{data}{an object of class \code{"data.frame"} containing the variables in the model. The expected input is a
  dataset with the variables specified in \code{formula} and a number of rows at least equal to the number of variables

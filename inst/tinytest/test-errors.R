@@ -9,6 +9,45 @@
 source(system.file("tinytest", "helper.R", package = "capybara"))
 
 local({
+  set.seed(42)
+  n <- 120L
+  d <- data.frame(
+    x = rnorm(n), z = rnorm(n),
+    f = factor(rep(1:10, length.out = n)),
+    cl = factor(rep(1:12, each = 10))
+  )
+  d$y <- 2 + d$x + d$z + rnorm(n)
+
+  bad_formulas <- list(
+    y ~ f:x, y ~ x:z, y ~ f:x:z, y ~ x * z, y ~ (x + z)^2,
+    y ~ x / z, y ~ log(x), log(y) ~ x, y ~ ., y ~ (log)(x),
+    y ~ x | f:z, y ~ x | f | cl:z, y ~ x | f | cl | z,
+    y ~ x | f + (cl + z), y ~ `non syntactic`
+  )
+  for (fml in bad_formulas) {
+    expect_error(feglm(fml, d), "Unsupported formula syntax")
+  }
+  for (fit in list(
+    felm, fepoisson, fenegbin, fepoisson_asymmetric, fepoisson_wild_bootstrap
+  )) {
+    expect_error(fit(y ~ f:x:z, d), "Unsupported formula syntax")
+  }
+
+  fit <- feglm(y ~ x + z, d)
+  expect_equal(unname(coef(fit)), unname(coef(glm(y ~ x + z, data = d))),
+    tolerance = 1e-6
+  )
+  expect_true(inherits(feglm(y ~ x + z - 1, d), "feglm"))
+  expect_true(inherits(feglm(y ~ x + z | f | cl, d), "feglm"))
+  expect_true(inherits(feglm(y ~ x + z | 0 | cl, d), "feglm"))
+  expect_true(inherits(felm(y ~ x + z | f, d), "felm"))
+  factor_fit <- feglm(y ~ f + x, d)
+  expect_equal(unname(factor_fit$eta), unname(fitted(glm(y ~ f + x, data = d))),
+    tolerance = 1e-6
+  )
+})
+
+local({
   if (Sys.getenv("CAPYBARA_FULL_TESTING") != "yes") {
     return(NULL)
   }

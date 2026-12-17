@@ -51,6 +51,56 @@ check_formula_ <- function(formula) {
     )
   }
 
+  unsupported <- function() {
+    stop(
+      "Unsupported formula syntax. Use y ~ x1 + x2 | fe1 + fe2 | cluster ",
+      "with explicit column names; interactions, transformations, and other ",
+      "formula operators are not supported. Create transformed columns before fitting.",
+      call. = FALSE
+    )
+  }
+
+  is_column <- function(x) {
+    is.symbol(x) && as.character(x) != "." &&
+      identical(deparse1(x, backtick = TRUE), as.character(x))
+  }
+
+  is_additive <- function(x, slopes = FALSE) {
+    if (is_column(x)) return(TRUE)
+    if (slopes && is.numeric(x) && length(x) == 1L && x %in% c(0, 1)) {
+      return(TRUE)
+    }
+    if (!is.call(x) || !is.symbol(x[[1L]])) return(FALSE)
+    op <- as.character(x[[1L]])
+    if (slopes && op == "(" && length(x) == 2L) {
+      return(is_additive(x[[2L]], slopes = TRUE))
+    }
+    if (op == "+" && length(x) == 3L) {
+      return(is_additive(x[[2L]], slopes) && is_additive(x[[3L]], slopes))
+    }
+    if (slopes && op == "-" && length(x) == 3L) {
+      return(is_additive(x[[2L]], TRUE) && is_additive(x[[3L]], TRUE))
+    }
+    FALSE
+  }
+
+  if (length(formula)[1L] != 1L || length(formula)[2L] > 3L ||
+    !is_column(formula[[2L]])) {
+    unsupported()
+  }
+  for (i in seq_len(length(formula)[2L])) {
+    part <- stats::formula(formula, lhs = 0L, rhs = i)[[2L]]
+    if (i > 1L) {
+      while (is.call(part) && identical(part[[1L]], as.name("("))) {
+        part <- part[[2L]]
+      }
+    }
+    if (!(i > 1L && is.numeric(part) && length(part) == 1L && part == 0) &&
+      !is_additive(part, slopes = i == 1L)) {
+      unsupported()
+    }
+  }
+
   assign("formula", formula, envir = parent.frame())
 }
 
