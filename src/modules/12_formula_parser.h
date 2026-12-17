@@ -88,7 +88,7 @@ inline std::string detect_function_call(const std::string &term) {
 
   // Look for pattern: identifier followed by (
   // This catches: log(x), sqrt(x), poly(x, 2), I(x*y), factor(x), etc.
-  std::regex func_re("([a-zA-Z_][a-zA-Z0-9_\\.]*)\\s*\\(");
+  static const std::regex func_re("([a-zA-Z_][a-zA-Z0-9_\\.]*)\\s*\\(");
   std::smatch match;
   if (std::regex_search(s, match, func_re)) {
     return match[1].str();
@@ -641,9 +641,12 @@ build_matrix_from_formula(const std::string &formula_str, SEXP df,
       if (it != col_idx.end()) {
         SEXP col = VECTOR_ELT(df, it->second);
         if (is_factor_column(col)) {
-          FactorInfo fi = factor_dummies(col, result.keep_idx);
-          size_t ncols = fi.dummies.n_cols;
-          factor_cache[term.column] = std::move(fi);
+          auto cache_it = factor_cache.find(term.column);
+          if (cache_it == factor_cache.end()) {
+            cache_it = factor_cache.emplace(
+                term.column, factor_dummies(col, result.keep_idx)).first;
+          }
+          size_t ncols = cache_it->second.dummies.n_cols;
           term_col_counts.push_back(ncols);
           total_cols += ncols;
         } else {
@@ -720,14 +723,12 @@ build_matrix_from_formula(const std::string &formula_str, SEXP df,
 
         if (is_factor_column(col)) {
           exp.is_factor = true;
-          FactorInfo fi;
           auto cache_it = factor_cache.find(c);
-          if (cache_it != factor_cache.end()) {
-            fi = cache_it->second;
-          } else {
-            fi = factor_dummies(col, result.keep_idx);
-            factor_cache[c] = fi;
+          if (cache_it == factor_cache.end()) {
+            cache_it = factor_cache.emplace(
+                c, factor_dummies(col, result.keep_idx)).first;
           }
+          const FactorInfo &fi = cache_it->second;
 
           if (use_full_factors) {
             // Factor:factor - use ALL K levels
@@ -769,7 +770,7 @@ build_matrix_from_formula(const std::string &formula_str, SEXP df,
           exp.suffixes.push_back("");
         }
 
-        expansions.push_back(exp);
+        expansions.push_back(std::move(exp));
       }
 
       // Generate all combinations

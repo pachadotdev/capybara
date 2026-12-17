@@ -830,9 +830,10 @@ inline InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const v
   const double log_septol =
       do_mu_sep ? std::log(params.sep_mu_tol) : -datum::inf;
   Col<unsigned char> mu_sep_mask; // byte mask for memory efficiency
-  uvec zero_sample;               // indices where y == 0
+  uvec zero_sample, pos_sample;
   if (do_mu_sep) {
     zero_sample = find(y == 0);
+    pos_sample = find(y > 0);
     mu_sep_mask.zeros(n);
   }
 
@@ -1023,7 +1024,6 @@ inline InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const v
       // Following ppmlhdfe: adjusted_log_septol = log_septol +
       // min(min(eta[y>0])
       // + 5, 0)
-      const uvec pos_sample = find(y > 0);
       double adjusted_log_septol = log_septol;
       if (pos_sample.n_elem > 0) {
         const double min_eta_positive = min(eta.elem(pos_sample));
@@ -1187,7 +1187,7 @@ inline InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const v
     auto tfe0 = std::chrono::high_resolution_clock::now();
 #endif
 
-    if (has_fixed_effects) {
+    if (has_fixed_effects && params.return_fe) {
       // Compute pi = eta - X*beta - offset for FE recovery
       // X has been shed of collinear columns, so its columns match the
       // non-collinear indices. Extract matching beta elements.
@@ -1203,12 +1203,10 @@ inline InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const v
         pi -= offset_vec;
       }
 
-      result.has_fe = true;
-      if (params.return_fe) {
-        result.fixed_effects =
-            get_alpha(pi, fe_map, params.alpha_tol, params.iter_alpha_max);
-      }
+      result.fixed_effects =
+          get_alpha(pi, fe_map, params.alpha_tol, params.iter_alpha_max);
     }
+    result.has_fe = has_fixed_effects;
 
 #ifdef CAPYBARA_DEBUG
     auto tfe1 = std::chrono::high_resolution_clock::now();

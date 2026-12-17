@@ -535,9 +535,8 @@ felm_fit(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
     }
   }
 
-  const vec vcov_resid = ws->y_original - result.fitted_values;
-  if (!robust_vcov(vcov_reduced, params.vcov_type, MX_vcov, vcov_resid, H_vcov,
-                   cluster_groups, entity1_groups, entity2_groups)) {
+  if (!robust_vcov(vcov_reduced, params.vcov_type, MX_vcov, result.residuals,
+                   H_vcov, cluster_groups, entity1_groups, entity2_groups)) {
     mat H_inv;
     bool success = inv(H_inv, H_vcov);
     if (!success) {
