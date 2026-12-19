@@ -46,25 +46,12 @@ inline mat crossprod(const mat &X, const vec &w = vec()) {
     return mat();
   }
 
-  const uword n = X.n_rows;
-  const uword p = X.n_cols;
-
   if (w.is_empty()) {
     return symmatu(X.t() * X);
   }
 
-  // Compute sqrt(w) * X, then use BLAS for (sqrt(w)*X)' * (sqrt(w)*X)
-  // This avoids creating the full N*N diagmat(w) and lets BLAS handle
-  // memory access patterns and vectorization
-  mat Xw(n, p);
-  const double *w_ptr = w.memptr();
-  for (uword j = 0; j < p; ++j) {
-    double *xw_col = Xw.colptr(j);
-    const double *x_col = X.colptr(j);
-    for (uword i = 0; i < n; ++i) {
-      xw_col[i] = std::sqrt(w_ptr[i]) * x_col[i];
-    }
-  }
+  // (sqrt(w) * X)'(sqrt(w) * X): one sqrt per observation, then BLAS syrk
+  const mat Xw = X.each_col() % sqrt(w);
   return symmatu(Xw.t() * Xw);
 }
 
@@ -96,20 +83,17 @@ inline vec crossprod_Xy(const mat &X, const vec &w, const vec &y) {
 inline uvec flag_fe_absorbed(const mat &X, const mat &Xc, const vec &w,
                              double tol) {
   const uword p = X.n_cols;
-  uvec absorbed(p, fill::zeros);
   const bool weighted = !w.is_empty();
+  // sum_i w_i * M(i,j)^2 without allocating n * p temporaries
+  const auto col_ss = [&](const mat &M, uword j) {
+    return weighted ? dot(w % M.col(j), M.col(j)) : dot(M.col(j), M.col(j));
+  };
+
+  uvec absorbed(p, fill::zeros);
   for (uword j = 0; j < p; ++j) {
-    const double orig_ss =
-        weighted ? dot(w % X.col(j), X.col(j)) : dot(X.col(j), X.col(j));
-    if (orig_ss <= 0.0) {
-      absorbed(j) = 1; // zero/empty regressor is not estimable
-      continue;
-    }
-    const double cent_ss =
-        weighted ? dot(w % Xc.col(j), Xc.col(j)) : dot(Xc.col(j), Xc.col(j));
-    if (cent_ss / orig_ss < tol) {
-      absorbed(j) = 1;
-    }
+    const double orig_ss = col_ss(X, j);
+    // zero/empty regressors are not estimable
+    absorbed(j) = orig_ss <= 0.0 || col_ss(Xc, j) / orig_ss < tol;
   }
   return absorbed;
 }
@@ -163,7 +147,7 @@ inline InferenceBeta get_beta(const mat &X, const vec &y, const vec &y_orig,
   uword rank_out = 0;
 
   if (!chol_rank(R_rank, excluded_cols, rank_out, XtX, "upper", 1e-10)) {
-    python::raise_error("Failed to solve normal equations for beta estimation.");
+    cpp4r::stop("Failed to solve normal equations for beta estimation.");
   }
 
   // Independent columns (excluded_cols == 0 means kept)
@@ -184,7 +168,7 @@ inline InferenceBeta get_beta(const mat &X, const vec &y, const vec &y_orig,
     vec beta_sub;
     if (!solve(beta_sub, trimatl(R_sub.t()), Xty_sub, solve_opts::fast) ||
         !solve(beta_sub, trimatu(R_sub), beta_sub, solve_opts::fast)) {
-      python::raise_error("Failed to solve triangular system in beta estimation.");
+      cpp4r::stop("Failed to solve triangular system in beta estimation.");
     }
 
     // Scatter into full beta vector

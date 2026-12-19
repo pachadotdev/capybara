@@ -43,14 +43,8 @@ inline field<vec> get_alpha(const vec &pi, const FlatFEMap &map,
     double *inv_w_ptr = alpha_inv_weights[k].memptr();
     const uword *map_k = map.fe_map[k].data();
 
-    if (use_w) {
-      for (uword i = 0; i < N; ++i) {
-        inv_w_ptr[map_k[i]] += w_ptr[i];
-      }
-    } else {
-      for (uword i = 0; i < N; ++i) {
-        inv_w_ptr[map_k[i]] += 1.0;
-      }
+    for (uword i = 0; i < N; ++i) {
+      inv_w_ptr[map_k[i]] += use_w ? w_ptr[i] : 1.0;
     }
 
     // Invert
@@ -90,16 +84,9 @@ inline field<vec> get_alpha(const vec &pi, const FlatFEMap &map,
       double *new_ak_ptr = new_alpha.memptr();
 
       // Accumulate: new_alpha[g] += w[i] * (r[i] + alpha_k[g[i]])
-      if (use_w) {
-        for (uword i = 0; i < N; ++i) {
-          uword g = gk[i];
-          new_ak_ptr[g] += w_ptr[i] * (r_ptr_w[i] + ak_ptr[g]);
-        }
-      } else {
-        for (uword i = 0; i < N; ++i) {
-          uword g = gk[i];
-          new_ak_ptr[g] += r_ptr_w[i] + ak_ptr[g];
-        }
+      for (uword i = 0; i < N; ++i) {
+        const uword g = gk[i];
+        new_ak_ptr[g] += (use_w ? w_ptr[i] : 1.0) * (r_ptr_w[i] + ak_ptr[g]);
       }
 
       // Apply inverse weights
@@ -107,13 +94,8 @@ inline field<vec> get_alpha(const vec &pi, const FlatFEMap &map,
         new_ak_ptr[j] *= inv_wk[j];
       }
 
-      // Compute diff and update criterion
-      double local_diff_sq = 0.0;
-      for (uword j = 0; j < J; ++j) {
-        double d = new_ak_ptr[j] - ak_ptr[j];
-        local_diff_sq += d * d;
-      }
-      sum_sq_diff += local_diff_sq;
+      // Update criterion
+      sum_sq_diff += accu(square(new_alpha - alpha_k));
 
       // Update residual: r[i] -= (new_alpha[g[i]] - alpha_k[g[i]])
       for (uword i = 0; i < N; ++i) {

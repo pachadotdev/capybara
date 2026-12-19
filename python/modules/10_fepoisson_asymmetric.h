@@ -105,7 +105,7 @@ appml_iterate(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
   uword total_fs_iter = 0;
 
   if (trace) {
-    python::message("\n");
+    cpp4r::message("\n");
   }
 
   // Outer iteration: iterative reweighting
@@ -132,7 +132,7 @@ appml_iterate(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
         !glm_fit.conv && !glm_fit.fitted_values.is_finite();
     if (!glm_fit.conv && (!single_step || numeric_failure)) {
       if (trace) {
-        python::message("APPML: Inner fit failed at iteration %lu\n",
+        cpp4r::message("APPML: Inner fit failed at iteration %lu\n",
                        static_cast<unsigned long>(iter + 1));
       }
       if (iter > 0) {
@@ -152,7 +152,7 @@ appml_iterate(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
     cv = dot(diff_b, diff_b);
 
     if (trace) {
-      python::message("Iteration %lu: objective function = %.6e\n",
+      cpp4r::message("Iteration %lu: objective function = %.6e\n",
                      static_cast<unsigned long>(iter + 1), cv);
     }
 
@@ -194,12 +194,12 @@ appml_iterate(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
           static_cast<double>(neg_count) / static_cast<double>(n);
 
       if (trace) {
-        python::message("\nAPPML converged after %lu iterations\n",
+        cpp4r::message("\nAPPML converged after %lu iterations\n",
                        static_cast<unsigned long>(iter + 1));
-        python::message("Tolerance = %.2e, Objective = %.6e\n", tol, cv);
-        python::message("%% negative residuals = %.3f%%\n",
+        cpp4r::message("Tolerance = %.2e, Objective = %.6e\n", tol, cv);
+        cpp4r::message("%% negative residuals = %.3f%%\n",
                        100.0 * result.negative_residuals_share);
-        python::message("Expectile = %.3f\n", tau);
+        cpp4r::message("Expectile = %.3f\n", tau);
       }
 
       return result;
@@ -220,10 +220,10 @@ appml_iterate(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
 
   // Max iterations reached
   if (trace) {
-    python::message(
+    cpp4r::message(
         "\nAPPML: Max iterations (%lu) reached without convergence\n",
         static_cast<unsigned long>(max_iter));
-    python::message("Final objective function = %.6e\n", cv);
+    cpp4r::message("Final objective function = %.6e\n", cv);
   }
 
   GlmWorkspace final_ws;
@@ -258,7 +258,7 @@ appml_iterate(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
 }
 
 // Main APPML fit function
-InferenceAPPML fepoisson_asymmetric_fit(mat &X, const vec &y, const vec &w,
+inline InferenceAPPML fepoisson_asymmetric_fit(mat &X, const vec &y, const vec &w,
                                         const FlatFEMap &fe_map,
                                         const CapybaraParameters &params,
                                         const vec &offset = vec(),
@@ -307,7 +307,7 @@ InferenceAPPML fepoisson_asymmetric_fit(mat &X, const vec &y, const vec &w,
       initial_fit.has_separation && initial_fit.separated_obs.n_elem > 0;
 
   if (has_sep && trace) {
-    python::message("Separation found in %lu observation(s)\n",
+    cpp4r::message("Separation found in %lu observation(s)\n",
                    static_cast<unsigned long>(initial_fit.num_separated));
   }
 
@@ -333,9 +333,9 @@ InferenceAPPML fepoisson_asymmetric_fit(mat &X, const vec &y, const vec &w,
             : 0.0;
 
     if (trace) {
-      python::message(
+      cpp4r::message(
           "APPML: expectile = 0.5, using standard Poisson (no iteration)\n");
-      python::message("%% negative residuals = %.3f%%\n",
+      cpp4r::message("%% negative residuals = %.3f%%\n",
                      100.0 * result.negative_residuals_share);
     }
 

@@ -10,13 +10,13 @@ namespace capybara {
 // Find indices of columns that are NOT collinear (full rank subset)
 // Uses rank-revealing Cholesky on X'X
 // Returns indices of non-collinear columns
-inline uvec find_noncollinear_cols(const mat &X, const vec &w,
+inline uvec find_noncollinear_cols(const mat &X, const vec &w, mat &XtX,
                                    double tol = 1e-10) {
   if (X.n_cols == 0)
     return uvec();
 
   const mat Xw = X.each_col() % sqrt(w);
-  const mat XtX = Xw.t() * Xw;
+  XtX = Xw.t() * Xw;
 
   mat R;
   uvec excluded;
@@ -151,8 +151,9 @@ detect_separation_simplex(const mat &X_centered, const uvec &boundary_sample,
 
   // Step 1: Find collinear columns on interior sample (using zero-weight
   // strategy)
+  mat XtX;
   const uvec ok_cols =
-      find_noncollinear_cols(X_centered, w_interior, params.collin_tol);
+      find_noncollinear_cols(X_centered, w_interior, XtX, params.collin_tol);
   const uword n_ok = ok_cols.n_elem;
 
   if (n_ok == k) {
@@ -188,19 +189,8 @@ detect_separation_simplex(const mat &X_centered, const uvec &boundary_sample,
     // strategy) Compute: b = (X_ok' W X_ok)^-1 X_ok' W X_flag where W has zeros
     // for boundary observations
 
-    // Use BLAS-optimized matrix operations
-    // Extract submatrices first, then apply sqrt weights
-    const vec sqrt_w_int = sqrt(w_interior);
-    const mat X_ok = X_centered.cols(ok_cols);
-    const mat X_flag = X_centered.cols(flagged_vars);
-
-    // Apply sqrt weights via broadcasting (BLAS)
-    const mat X_ok_w = X_ok.each_col() % sqrt_w_int;
-    const mat X_flag_w = X_flag.each_col() % sqrt_w_int;
-
-    // Form normal equations using BLAS gemm: O(n * p^2) ops
-    const mat XtX_ok = X_ok_w.t() * X_ok_w;
-    const mat XtX_ok_flag = X_ok_w.t() * X_flag_w;
+    const mat XtX_ok = XtX.submat(ok_cols, ok_cols);
+    const mat XtX_ok_flag = XtX.submat(ok_cols, flagged_vars);
 
     mat b;
     if (!solve(b, XtX_ok, XtX_ok_flag, solve_opts::likely_sympd)) {
@@ -209,8 +199,8 @@ detect_separation_simplex(const mat &X_centered, const uvec &boundary_sample,
 
     // Compute residuals only for boundary observations using matrix ops
     // Extract boundary rows of submatrices
-    const mat X_flag_bnd = X_flag.rows(boundary_sample);
-    const mat X_ok_bnd = X_ok.rows(boundary_sample);
+    const mat X_flag_bnd = X_centered.submat(boundary_sample, flagged_vars);
+    const mat X_ok_bnd = X_centered.submat(boundary_sample, ok_cols);
     residuals = X_flag_bnd - X_ok_bnd * b;
   }
 

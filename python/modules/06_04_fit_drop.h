@@ -114,9 +114,7 @@ inline SeparationResult check_group_separation(const vec &y, const vec &w,
 
         const double grp_mean = sum_ptr[g] / wt_ptr[g];
 
-        bool is_separated = false;
-
-        is_separated = (grp_mean <= 0.0) ||
+        const bool is_separated = (grp_mean <= 0.0) ||
                        ((family_type == BINOMIAL || family_type == PROBIT) &&
                         grp_mean >= 1.0);
 

@@ -257,7 +257,7 @@ inline void expand_vcov(mat &vcov_full, const mat &vcov_reduced,
   }
 }
 
-InferenceLM
+inline InferenceLM
 felm_fit(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
          const CapybaraParameters &params, FelmWorkspace *workspace = nullptr,
          const field<uvec> *cluster_groups = nullptr, bool run_from_glm = false,
@@ -402,7 +402,7 @@ felm_fit(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
   std::chrono::duration<double> center_duration = tcenter1 - tcenter0;
   std::ostringstream center_msg;
   center_msg << "Centering time: " << center_duration.count() << " seconds.\n";
-  python::message(center_msg.str());
+  cpp4r::message(center_msg.str());
 #endif
 
   if (params.keep_tx && P > 0) {
@@ -511,7 +511,7 @@ felm_fit(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
   std::chrono::duration<double> solve_duration = tsolve1 - tsolve0;
   std::ostringstream solve_msg;
   solve_msg << "Solving time: " << solve_duration.count() << " seconds.\n";
-  python::message(solve_msg.str());
+  cpp4r::message(solve_msg.str());
 #endif
 
   result.residuals = ws->y_original - result.fitted_values;
@@ -535,34 +535,8 @@ felm_fit(const mat &X, const vec &y, const vec &w, const FlatFEMap &fe_map,
     }
   }
 
-  if (params.vcov_type == "hetero") {
-    // HC0: heteroskedastic-robust, no clustering needed
-    const vec resid = ws->y_original - result.fitted_values;
-    vcov_reduced = sandwich_vcov_hetero_(MX_vcov, resid, H_vcov);
-  } else if (params.vcov_type == "two-way" && entity1_groups != nullptr &&
-             entity2_groups != nullptr) {
-    // Two-way cluster (Cameron, Gelbach & Miller 2011): V1 + V2 - V12
-    vcov_reduced =
-        sandwich_vcov_twoway_(MX_vcov, ws->y_original, result.fitted_values,
-                              H_vcov, *entity1_groups, *entity2_groups);
-  } else if (params.vcov_type == "m-estimator-dyadic" &&
-             entity1_groups != nullptr && entity2_groups != nullptr) {
-    // Dyadic-robust: memory-efficient overload computes scores on-the-fly
-    const vec resid = ws->y_original - result.fitted_values;
-    vcov_reduced = sandwich_vcov_mestimator_dyadic_(
-        H_vcov, MX_vcov, resid, *entity1_groups, *entity2_groups);
-  } else if (cluster_groups != nullptr && cluster_groups->n_elem > 0) {
-    if (params.vcov_type == "m-estimator") {
-      // Memory-efficient: computes scores on-the-fly
-      const vec resid = ws->y_original - result.fitted_values;
-      vcov_reduced =
-          sandwich_vcov_mestimator_(H_vcov, MX_vcov, resid, *cluster_groups);
-    } else {
-      vcov_reduced =
-          sandwich_vcov_(MX_vcov, ws->y_original, result.fitted_values, H_vcov,
-                         *cluster_groups);
-    }
-  } else {
+  if (!robust_vcov(vcov_reduced, params.vcov_type, MX_vcov, result.residuals,
+                   H_vcov, cluster_groups, entity1_groups, entity2_groups)) {
     mat H_inv;
     bool success = inv(H_inv, H_vcov);
     if (!success) {
