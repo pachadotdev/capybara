@@ -110,11 +110,68 @@ inline void solve_wls_inplace(const mat &X, const vec &y, const vec &w,
   residuals = y - X * beta;
 }
 
-// Main ReLU separation detection algorithm (without FE)
-inline SeparationResult
-detect_separation_relu(const vec &y, const mat &X, const vec &w,
-                       const CapybaraParameters &params,
-                       SeparationReluWorkspace *ws = nullptr) {
+// Check that thresholding has not turned numerical noise into a direction
+// outside the span of the regressors and fixed effects.
+inline bool valid_separation_direction(const vec &z, const mat &X,
+                                       FlatFEMap *fe_map,
+                                       const CapybaraParameters &params) {
+  const double norm_z = dot(z, z);
+  if (norm_z == 0.0 || !std::isfinite(norm_z))
+    return false;
+  const vec centered_values = z - mean(z);
+  const double total_variation = dot(centered_values, centered_values);
+  if (total_variation == 0.0)
+    return false;
+
+  const uword n = z.n_elem;
+  const uword p = X.n_cols;
+  vec weights(n, fill::ones);
+  mat centered(n, p + 1);
+  centered.col(0) = z;
+  if (p > 0)
+    centered.cols(1, p) = X;
+  if (fe_map != nullptr && fe_map->K > 0) {
+    fe_map->update_weights(weights);
+    center_variables(centered, weights, *fe_map,
+                     std::min(params.center_tol, 1e-10), params.iter_center_max,
+                     params.grand_acc_period);
+  }
+  const vec centered_z = centered.col(0);
+  const mat centered_X = p > 0 ? mat(centered.cols(1, p)) : mat(n, 0);
+  SeparationReluWorkspace work;
+  work.ensure_size(n, 0, p);
+  vec resid(n);
+  solve_wls_inplace(centered_X, centered_z, weights, resid, work, false);
+  return dot(resid, resid) <= 1e-3 * total_variation;
+}
+
+// ppmlhdfe's prettify_z: rescale the certificate so that its most common
+// positive value (to 6 decimals) becomes 1, when the factor is moderate
+inline void rescale_separation_certificate(vec &z) {
+  std::unordered_map<long long, uword> counts;
+  long long mode = 0;
+  uword best = 0;
+  for (uword i = 0; i < z.n_elem; ++i) {
+    if (z(i) > 0.0) {
+      const long long key = std::llround(1e6 * z(i));
+      const uword c = ++counts[key];
+      if (c > best || (c == best && key < mode)) {
+        best = c;
+        mode = key;
+      }
+    }
+  }
+  if (mode <= 0)
+    return;
+  const double factor = 1e6 / static_cast<double>(mode);
+  if (factor >= 0.01 && factor <= 100.0)
+    z *= factor;
+}
+
+// Main ReLU separation detection algorithm
+inline SeparationResult detect_separation_relu(
+    const vec &y, const mat &X, const vec &w, const CapybaraParameters &params,
+    FlatFEMap *fe_map = nullptr, SeparationReluWorkspace *ws = nullptr) {
   SeparationResult result;
   result.converged = false;
   result.num_separated = 0;
@@ -159,11 +216,22 @@ detect_separation_relu(const vec &y, const mat &X, const vec &w,
   }
 
   const double M = 1.0 / std::sqrt(datum::eps);
-  double uu_old = static_cast<double>(num_boundary);
+  // ppmlhdfe's implied tolerance scales by the ratio of the 1-norms of X on
+  // the unconstrained (y > 0) and constrained (y == 0) samples
+  double norm_ratio = 1.0;
+  if (p > 0 && num_interior > 0) {
+    const double norm_int =
+        max(sum(abs(X.rows(interior_sample)), 0));
+    const double norm_bnd =
+        max(sum(abs(X.rows(boundary_sample)), 0));
+    if (norm_bnd > 0.0)
+      norm_ratio = std::max(norm_int / norm_bnd, 1.0);
+  }
 
-  // Progress tracking for acceleration (from ppmlhdfe)
+  // Acceleration for stuck convergence: boundary obs whose predictions keep
+  // decreasing get larger weights
   double ee_cumulative = 0.0;
-  const double ee_boundary = uu_old;
+  const double ee_boundary = static_cast<double>(num_boundary);
   double progress_ratio_prev1 = 0.0;
   double progress_ratio_prev2 = 0.0;
   uword num_candidates_prev1 = 0;
@@ -188,55 +256,54 @@ detect_separation_relu(const vec &y, const mat &X, const vec &w,
 
     // Apply acceleration to stuck negative boundary observations
     if (convergence_is_stuck && iter > 3) {
-      const double *xbd_p1_ptr = xbd_prev1.memptr();
-      const double *xbd_p2_ptr = xbd_prev2.memptr();
       const double neg_tol = -0.1 * params.sep_tol;
       for (uword i = 0; i < num_boundary; ++i) {
-        uword idx = bnd_ptr[i];
-        double xb = xbd_p1_ptr[idx];
-        double xb_p1 = xbd_p2_ptr[idx];
-        if (xb < neg_tol && xb_p1 < 1.01 * xb) {
+        const uword idx = bnd_ptr[i];
+        if (xbd_prev1(idx) < neg_tol && xbd_prev2(idx) < 1.01 * xbd_prev1(idx))
           wgt_ptr[idx] = acceleration_value;
-        }
       }
     }
 
-    // Before acceleration, X and the regression weights are unchanged.
-    solve_wls_inplace(X, u, weights, resid, work,
-                      iter > 0 && !convergence_is_stuck);
+    if (fe_map != nullptr && fe_map->K > 0) {
+      mat centered(n, p + 1);
+      centered.col(0) = u;
+      if (p > 0)
+        centered.cols(1, p) = X;
+      fe_map->update_weights(weights);
+      center_variables(centered, weights, *fe_map,
+                       std::min(params.center_tol, 1e-10),
+                       params.iter_center_max, params.grand_acc_period);
+      const vec centered_u = centered.col(0);
+      const mat centered_X = p > 0 ? mat(centered.cols(1, p)) : mat(n, 0);
+      solve_wls_inplace(centered_X, centered_u, weights, resid, work, false);
+    } else {
+      // Before acceleration, X and the regression weights are unchanged.
+      solve_wls_inplace(X, u, weights, resid, work,
+                        iter > 0 && !convergence_is_stuck);
+    }
     xbd = u - resid;
 
-    const double ee = dot(resid, resid);
-    const double epsilon = ee + params.sep_tol;
+    const double epsilon =
+        std::max(dot(u, u) / M * norm_ratio * norm_ratio, 1e-8);
     const double delta = epsilon + params.sep_tol;
 
-    // Track cumulative progress (from ppmlhdfe)
-    ee_cumulative += ee;
-    const double progress_ratio =
-        ee_boundary > 0 ? 100.0 * ee_cumulative / ee_boundary : 100.0;
-
-    // Count candidates for separation (direct access, no temporary)
+    ee_cumulative += dot(resid, resid);
+    const double progress_ratio = 100.0 * ee_cumulative / ee_boundary;
     uword num_candidates = 0;
-    {
-      const double *xbd_ptr = xbd.memptr();
-      for (uword i = 0; i < num_boundary; ++i) {
-        if (xbd_ptr[bnd_ptr[i]] > delta)
-          num_candidates++;
-      }
+    for (uword i = 0; i < num_boundary; ++i) {
+      if (xbd(bnd_ptr[i]) > delta)
+        ++num_candidates;
     }
 
-    // Detect stuck convergence and enable acceleration (from ppmlhdfe)
     if (!convergence_is_stuck && iter > 3) {
-      if ((progress_ratio - progress_ratio_prev2 < 1.0) &&
-          (num_candidates == num_candidates_prev2)) {
+      if (progress_ratio - progress_ratio_prev2 < 1.0 &&
+          num_candidates == num_candidates_prev2) {
         convergence_is_stuck = true;
         acceleration_value = 4.0;
       }
     } else if (convergence_is_stuck) {
       acceleration_value = std::min(256.0, 4.0 * acceleration_value);
     }
-
-    // Update history
     progress_ratio_prev2 = progress_ratio_prev1;
     progress_ratio_prev1 = progress_ratio;
     num_candidates_prev2 = num_candidates_prev1;
@@ -267,35 +334,11 @@ detect_separation_relu(const vec &y, const mat &X, const vec &w,
         all_nonneg = false;
     }
     if (all_nonneg) {
-      const uvec sep_ind_local = find(boundary_xbd > 0);
-      result.separated_obs = boundary_sample.elem(sep_ind_local);
-      result.num_separated = result.separated_obs.n_elem;
-      result.support = xbd;
-      result.converged = true;
-      result.iterations = iter + 1;
-      return result;
-    }
-
-    resid.clean(params.sep_zero_tol);
-
-    // Check boundary residuals (direct access)
-    const double *resid_ptr = resid.memptr();
-    double min_bnd_resid = datum::inf;
-    for (uword i = 0; i < num_boundary; ++i) {
-      double r = resid_ptr[bnd_ptr[i]];
-      if (r < min_bnd_resid)
-        min_bnd_resid = r;
-    }
-
-    if (min_bnd_resid >= 0) {
-      // Zero out boundary obs with positive residuals
-      for (uword i = 0; i < num_boundary; ++i) {
-        uword idx = bnd_ptr[i];
-        if (resid_ptr[idx] > delta) {
-          xbd_ptr[idx] = 0.0;
-        }
-        boundary_xbd(i) = xbd_ptr[idx];
+      if (!valid_separation_direction(xbd, X, fe_map, params)) {
+        result.iterations = iter + 1;
+        return result;
       }
+      rescale_separation_certificate(xbd);
       const uvec sep_ind_local = find(boundary_xbd > 0);
       result.separated_obs = boundary_sample.elem(sep_ind_local);
       result.num_separated = result.separated_obs.n_elem;
@@ -303,6 +346,19 @@ detect_separation_relu(const vec &y, const mat &X, const vec &w,
       result.converged = true;
       result.iterations = iter + 1;
       return result;
+    }
+
+    // No negative residuals: by the normal equations (X'e = 0) no further
+    // separated observations can be uncovered. With candidates present the
+    // shortcut can discard small but genuine positive values, so keep
+    // iterating instead.
+    if (num_candidates == 0) {
+      resid.clean(params.sep_zero_tol);
+      if (resid.elem(boundary_sample).min() >= 0.0) {
+        result.converged = true;
+        result.iterations = iter + 1;
+        return result;
+      }
     }
 
     // ReLU update: u = max(xbd, 0) on boundary (direct access)
@@ -312,27 +368,7 @@ detect_separation_relu(const vec &y, const mat &X, const vec &w,
       u_ptr[bnd_ptr[i]] = std::max(boundary_xbd(i), 0.0);
     }
 
-    const double uu = dot(u, u);
-    if (std::abs(uu - uu_old) / (1.0 + uu_old) < params.sep_tol * 0.01) {
-      result.iterations = iter + 1;
-      break;
-    }
-    uu_old = uu;
-  }
-
-  if (!result.converged) {
-    result.iterations = params.sep_max_iter;
-    // Extract final boundary_xbd (direct access)
-    const double *xbd_ptr = xbd.memptr();
-    for (uword i = 0; i < num_boundary; ++i) {
-      boundary_xbd(i) = xbd_ptr[bnd_ptr[i]];
-    }
-    const uvec sep_ind_local = find(boundary_xbd > params.sep_tol);
-    if (sep_ind_local.n_elem > 0) {
-      result.separated_obs = boundary_sample.elem(sep_ind_local);
-      result.num_separated = result.separated_obs.n_elem;
-      result.support = xbd;
-    }
+    result.iterations = iter + 1;
   }
 
   return result;

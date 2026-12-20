@@ -308,7 +308,27 @@ def test_poisson_separation_reports_original_index():
     assert fit.nobs == 30
     assert fit.separated.tolist() == list(range(100, 130))
     assert fit.fitted_values.iloc[:30].isna().all()
+    np.testing.assert_array_equal(fit.separation_support > 0, np.arange(60) < 30)
     np.testing.assert_allclose(fit.coefficients["x"], .2, atol=1e-4)
+
+
+def test_poisson_separation_support_aligns_with_input_rows():
+    data = pd.DataFrame({"y": [1, 2, 3, 0, 0, 1],
+                         "x": [0, 0, 0, 1, 2, np.nan]},
+                        index=["a", "a", "b", "c", "d", "e"])
+    fit = fepoisson("y ~ x", data)
+    support = fit.separation_support
+    assert support.index.equals(data.index)
+    np.testing.assert_allclose(support.iloc[:3], 0)
+    assert support.iloc[4] > support.iloc[3] > 0
+    np.testing.assert_allclose(support.iloc[4] / support.iloc[3], 2, rtol=1e-6)
+    assert np.isnan(support.iloc[5])
+    assert fit.separated.tolist() == ["c", "d"]
+
+
+def test_poisson_without_separation_has_no_support():
+    data = pd.DataFrame({"y": [1, 2, 3, 4], "x": [0, 1, 2, 3]})
+    assert fepoisson("y ~ x", data).separation_support is None
 
 
 @pytest.mark.parametrize("kwargs", [

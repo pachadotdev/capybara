@@ -4,6 +4,7 @@
 #include <nanobind/stl/vector.h>
 
 #include <armadillo.hpp>
+#include <cmath>
 #include <optional>
 #include <set>
 #include <string>
@@ -142,7 +143,8 @@ static nb::dict fit(Matrix x_in, Vector y_in, Vector w_in, Vector offset_in,
                     const std::string &vcov_type, const std::string &family,
                     bool intercept, double dev_tol, double center_tol,
                     size_t iter_max, bool check_separation, bool keep_tx,
-                    double init_theta) {
+                    double init_theta, bool sep_use_simplex, bool sep_use_mu,
+                    double sep_zero_tol, size_t sep_max_iter) {
   const size_t n = y_in.shape(0);
   mat X(x_in.data(), n, x_in.shape(1));
   vec y(y_in.data(), n);
@@ -167,6 +169,10 @@ static nb::dict fit(Matrix x_in, Vector y_in, Vector w_in, Vector offset_in,
   fe.update_weights(w);
   auto p = parameters(dev_tol, center_tol, iter_max, check_separation);
   p.keep_tx = keep_tx;
+  p.sep_use_simplex = sep_use_simplex;
+  p.sep_use_mu = sep_use_mu;
+  p.sep_zero_tol = sep_zero_tol;
+  p.sep_max_iter = sep_max_iter;
   p.vcov_type = vcov_type == "dyadic" ? "m-estimator-dyadic" : vcov_type;
   field<uvec> cluster, entity1, entity2;
   const field<uvec> *cluster_ptr = nullptr, *entity1_ptr = nullptr,
@@ -278,6 +284,8 @@ static nb::dict fit(Matrix x_in, Vector y_in, Vector w_in, Vector offset_in,
     }
     std::vector<size_t> separated(result.separated_obs.begin(), result.separated_obs.end());
     out["separated"] = nb::cast(separated);
+    if (result.separation_support.n_elem > 0)
+      out["separation_support"] = array(result.separation_support);
   }
   return out;
 }

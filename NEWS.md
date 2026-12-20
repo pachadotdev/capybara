@@ -2,6 +2,7 @@
 
 * Adds `separation_support` to fepoisson to follow ppmlhdfe
 * The variance-covariance code was reorganized to avoid repeated code
+* New separation implementation that is closer to ppmlhdfe
 
 # capybara 2.5.0
 

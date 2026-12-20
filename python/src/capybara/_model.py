@@ -45,6 +45,7 @@ class ModelResult:
     outer_iterations: int | None = None
     objective_function: float | None = None
     negative_residuals_share: float | None = None
+    separation_support: pd.Series | None = None
 
     def summary(self):
         """Return the labelled coefficient table."""
@@ -138,7 +139,9 @@ def _vector(value, data, name, default):
 
 
 def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
-         iter_max, check_separation, keep_tx=False, init_theta=0.0):
+         iter_max, check_separation, keep_tx=False, init_theta=0.0, *,
+         _sep_use_simplex=True, _sep_use_mu=True, _sep_zero_tol=1e-8,
+         _sep_max_iter=200):
     if not isinstance(data, pd.DataFrame) or data.empty:
         raise ValueError("data must be a non-empty pandas DataFrame")
     if not data.columns.is_unique:
@@ -237,7 +240,8 @@ def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
     try:
         result = _core.fit(x_values, np.ascontiguousarray(y_values), w, off, codes,
                            cluster_codes, vcov, family, intercept, dev_tol,
-                           center_tol, iter_max, check_separation, keep_tx, init_theta)
+                           center_tol, iter_max, check_separation, keep_tx, init_theta,
+                           _sep_use_simplex, _sep_use_mu, _sep_zero_tol, _sep_max_iter)
     except RuntimeError as exc:
         if "All observations are separated" in str(exc):
             raise ValueError("all observations are separated") from exc
@@ -251,6 +255,12 @@ def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
     covariance = pd.DataFrame(result["vcov"], index=names, columns=names)
     index = data.index.take(rows)
     separated_positions = np.asarray(result.get("separated", []), dtype=int)
+    separation_support = None
+    if "separation_support" in result:
+        support = np.full(len(data), np.nan)
+        support[rows] = result["separation_support"]
+        separation_support = pd.Series(
+            support, index=data.index, name="separation_support")
     bootstrap_data = None
     if "tx" in result:
         working = np.ones(len(rows), dtype=bool)
@@ -272,6 +282,7 @@ def _fit(formula, data, family, weights, offset, vcov, dev_tol, center_tol,
         fitted_values=pd.Series(result["fitted_values"], index=index, name="fitted_values"),
         converged=result["converged"], nobs=len(rows) - len(separated_positions),
         separated=index.take(separated_positions),
+        separation_support=separation_support,
         residuals=pd.Series(result["residuals"], index=index, name="residuals")
         if "residuals" in result else None,
         eta=pd.Series(result["eta"], index=index, name="eta") if "eta" in result else None,

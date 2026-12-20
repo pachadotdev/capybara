@@ -101,6 +101,11 @@ Weights and offsets can be column names or row-aligned arrays.
 
 Fitted values retain the original pandas index; separated observations have
 missing fitted values and are listed in `result.separated`.
+When a verified Poisson separation direction is available,
+`result.separation_support` is a Series aligned to all input rows: positive
+values indicate separation, other estimation-sample values are zero up to
+numerical tolerance, and omitted rows are missing. It is `None` when no
+verified direction is available.
 
 The `vcov` argument accepts `"iid"`, `"hetero"`,
 `"cluster"`, `"m-estimator"`, and `"dyadic"` (two entity columns).
