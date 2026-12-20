@@ -121,6 +121,14 @@ inline SeparationResult check_group_separation(const vec &y, const vec &w,
         if (is_separated) {
           // Mark all members of this degenerate group
           const std::vector<uword> &members = members_k[g];
+          if (family_type == POISSON) {
+            if (result.support.n_elem == 0) {
+              result.support.zeros(n);
+            }
+            for (uword idx : members) {
+              result.support(idx) += 1.0;
+            }
+          }
           for (uword idx : members) {
             if (!drop_ptr_mut[idx]) {
               drop_ptr_mut[idx] = 1;

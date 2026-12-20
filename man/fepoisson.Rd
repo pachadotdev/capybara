@@ -50,7 +50,14 @@ fepoisson(
 }
 
 \value{
-A named list of class \code{"feglm"}.
+A named list of class \code{"feglm"}. When a numerical separation
+ direction is available, \code{separation_support} contains that
+ direction, with positive values for separated observations and zero for
+ the other estimation-sample observations (up to numerical tolerance).
+ Unlike the binary \code{separation_dropped} indicator, the support is
+ \code{NA} for omitted rows. Both vectors are aligned to the input rows.
+ The support may be absent when separation is detected by another method or
+ cannot be verified.
 }
 
 \description{

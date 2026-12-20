@@ -173,6 +173,8 @@ detect_separation_simplex(const mat &X_centered, const uvec &boundary_sample,
     return result;
   }
 
+  mat regression_coef(n_ok, n_flagged, fill::zeros);
+
   // Step 2: Compute residuals of flagged (collinear) variables on boundary
   // By regressing them on non-flagged vars using interior weights (boundary=0),
   // then computing residuals for boundary observations only
@@ -192,16 +194,16 @@ detect_separation_simplex(const mat &X_centered, const uvec &boundary_sample,
     const mat XtX_ok = XtX.submat(ok_cols, ok_cols);
     const mat XtX_ok_flag = XtX.submat(ok_cols, flagged_vars);
 
-    mat b;
-    if (!solve(b, XtX_ok, XtX_ok_flag, solve_opts::likely_sympd)) {
-      b = pinv(XtX_ok) * XtX_ok_flag;
+    if (!solve(regression_coef, XtX_ok, XtX_ok_flag,
+               solve_opts::likely_sympd)) {
+      regression_coef = pinv(XtX_ok) * XtX_ok_flag;
     }
 
     // Compute residuals only for boundary observations using matrix ops
     // Extract boundary rows of submatrices
     const mat X_flag_bnd = X_centered.submat(boundary_sample, flagged_vars);
     const mat X_ok_bnd = X_centered.submat(boundary_sample, ok_cols);
-    residuals = X_flag_bnd - X_ok_bnd * b;
+    residuals = X_flag_bnd - X_ok_bnd * regression_coef;
   }
 
   // Clean up tiny values
@@ -211,6 +213,7 @@ detect_separation_simplex(const mat &X_centered, const uvec &boundary_sample,
   // Following ppmlhdfe: if residual column is all >= 0 (or all <= 0),
   // then observations with non-zero values are separated
   Col<unsigned char> dropped_vars(n_flagged, fill::zeros);
+  vec certificate(X_centered.n_rows, fill::zeros);
 
   // Use vectorized min/max for all columns at once (single pass)
   rowvec col_mins = min(residuals, 0);
@@ -229,6 +232,12 @@ detect_separation_simplex(const mat &X_centered, const uvec &boundary_sample,
           dropped_obs(i) = 1;
         }
       }
+      vec residual_full = X_centered.col(flagged_vars(j));
+      if (n_ok > 0) {
+        residual_full -= X_centered.cols(ok_cols) * regression_coef.col(j);
+      }
+      residual_full.clean(params.sep_tol);
+      certificate += residual_full;
       dropped_vars(j) = 1;
     } else if (col_max <= 0 && col_min < -params.sep_tol) {
       // Uniformly non-positive with some negative values
@@ -239,6 +248,12 @@ detect_separation_simplex(const mat &X_centered, const uvec &boundary_sample,
           dropped_obs(i) = 1;
         }
       }
+      vec residual_full = X_centered.col(flagged_vars(j));
+      if (n_ok > 0) {
+        residual_full -= X_centered.cols(ok_cols) * regression_coef.col(j);
+      }
+      residual_full.clean(params.sep_tol);
+      certificate -= residual_full;
       dropped_vars(j) = 1;
     } else if (col_min >= -params.sep_tol && col_max <= params.sep_tol) {
       // All zeros - drop variable but not observations
@@ -359,6 +374,9 @@ detect_separation_simplex(const mat &X_centered, const uvec &boundary_sample,
   const uvec dropped_var_idx = find(dropped_vars);
   if (dropped_var_idx.n_elem > 0) {
     result.separated_coefs = flagged_vars.elem(dropped_var_idx);
+  }
+  if (any(certificate > params.sep_tol)) {
+    result.support = std::move(certificate);
   }
 
   result.converged = true;

@@ -7,6 +7,7 @@
 
 #include <armadillo4r.hpp>
 
+#include <cmath>
 #include <optional>
 #include <regex>
 #include <set>

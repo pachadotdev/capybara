@@ -332,6 +332,23 @@ feglm <- function(
   # this vector (not the pre-separation `obs_indices`).
   separation_dropped <- integer(nobs_full)
   model_indices <- fit[["obs_indices"]]
+  if (!is.null(fit[["separation_support"]])) {
+    support <- fit[["separation_support"]]
+    if (!is.null(fit[["obs_indices"]])) {
+      if (length(support) != length(fit[["obs_indices"]])) {
+        stop("Separation support length does not match the used observations.")
+      }
+      certificate <- rep(NA_real_, nobs_full)
+      certificate[fit[["obs_indices"]]] <- support
+    } else {
+      if (length(support) != nobs_full) {
+        stop("Separation support length does not match the input data.")
+      }
+      certificate <- support
+    }
+    names(certificate) <- orig_rownames
+    fit[["separation_support"]] <- certificate
+  }
   if (isTRUE(fit$has_separation)) {
     message("Separation found in ", num_separated, " observation(s)")
     fit[["separated_obs"]] <- fit$separated_obs

@@ -66,6 +66,7 @@ inline SeparationResult check_separation(const vec &y, const mat &X,
 
   // Simplex algorithm with collinearity-aware residual computation
   // (matches ppmlhdfe logic)
+  bool simplex_found = false;
   if (params.sep_use_simplex && X.n_cols > 0) {
     SeparationResult simplex_result = detect_separation_simplex(
         X_centered, boundary_sample, interior_sample, w, params);
@@ -84,20 +85,30 @@ inline SeparationResult check_separation(const vec &y, const mat &X,
       result.separated_obs = boundary_sample.elem(simplex_result.separated_obs);
       result.num_separated = result.separated_obs.n_elem;
       result.converged = simplex_result.converged;
-      // If simplex found separation, return immediately without running ReLU
-      return result;
+      result.support = std::move(simplex_result.support);
+      simplex_found = true;
     }
   }
 
-  // ReLU: only run if simplex didn't find separation (or was disabled)
+  // ReLU also supplies the supporting certificate returned by fepoisson.
   if (params.sep_use_relu) {
     SeparationResult relu_result =
-        detect_separation_relu(y, X_centered, w, params);
+        detect_separation_relu(y, X, w, params, has_fe ? &fe_map : nullptr);
 
     if (relu_result.num_separated > 0) {
-      result.separated_obs = std::move(relu_result.separated_obs);
+      if (simplex_found) {
+        result.separated_obs =
+            unique(join_vert(result.separated_obs, relu_result.separated_obs));
+        if (result.support.n_elem == 0) {
+          result.support = std::move(relu_result.support);
+        } else if (relu_result.support.n_elem > 0) {
+          result.support += relu_result.support;
+        }
+      } else {
+        result.separated_obs = std::move(relu_result.separated_obs);
+        result.support = std::move(relu_result.support);
+      }
       result.num_separated = result.separated_obs.n_elem;
-      result.support = std::move(relu_result.support);
       result.iterations = relu_result.iterations;
       result.converged = relu_result.converged;
     }

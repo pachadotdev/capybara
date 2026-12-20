@@ -604,8 +604,33 @@ inline InferenceGLM feglm_fit(vec &beta, vec &eta, const vec &y, mat &X, const v
 
       InferenceGLM result_with_sep(sub.n_orig, result_sub.coef_table.n_rows,
                                    true);
+      vec separation_support = sep_result.support;
+      if (group_sep_result.support.n_elem > 0) {
+        if (separation_support.n_elem == 0) {
+          separation_support = group_sep_result.support;
+        } else {
+          separation_support += group_sep_result.support;
+        }
+      }
+      if (separation_support.n_elem > 0) {
+        uvec separated_mask(n, fill::zeros);
+        separated_mask.elem(all_separated).ones();
+        const double tol = 1e-8 * (1.0 + abs(separation_support).max());
+        bool matches = true;
+        for (uword i = 0; i < n && matches; ++i) {
+          matches = separated_mask(i) ? separation_support(i) > 0.0
+                                      : std::abs(separation_support(i)) <= tol;
+        }
+        FlatFEMap certificate_map = fe_map;
+        if (!matches ||
+            !valid_separation_direction(
+                separation_support, X,
+                has_fixed_effects ? &certificate_map : nullptr, params)) {
+          separation_support.reset();
+        }
+      }
       const vec *support_ptr =
-          sep_result.support.n_elem > 0 ? &sep_result.support : nullptr;
+          separation_support.n_elem > 0 ? &separation_support : nullptr;
       const uvec *sep_coefs_ptr = sep_result.separated_coefs.n_elem > 0
                                       ? &sep_result.separated_coefs
                                       : nullptr;

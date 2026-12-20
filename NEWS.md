@@ -1,3 +1,8 @@
+# capybara 2.6.0
+
+* Adds `separation_support` to fepoisson to follow ppmlhdfe
+* The variance-covariance code was reorganized to avoid repeated code
+
 # capybara 2.5.0
 
 * Adds wild bootstrap for Poisson models based on Kline and Santos (2011)

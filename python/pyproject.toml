@@ -4,8 +4,8 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "capybara-fe"
-version = "0.1.0"
-description = "Fixed-effects regression using capybara's C++ core"
+version = "2.6.0"
+description = "Fast and Memory Efficient Fitting of Linear Models with High-Dimensional Fixed Effects"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.23", "pandas>=1.5", "patsy>=0.5", "scipy>=1.9"]
 
